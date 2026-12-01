@@ -4,6 +4,14 @@
 
 ---
 
+## [Unreleased]
+
+### 🗺 Web UI 交互式依赖与调用图 (Features)
+- 在 DSH Web UI 左侧栏增加 **Lens** 面板，用可平移、缩放、点选的图展示模块依赖与符号调用；
+- 宿主在 `GET /api/lens/graph` 提供现有 AST 图数据，客户端通过 `dsh.client` 挂到 `sidebar.panellist` 与 `main` 槽位。
+
+---
+
 ## [2.0.6] - 2026-12-01
 
 ### 🩹 宿主包不再打进 dependencies，避免重复实例 (Fixes)

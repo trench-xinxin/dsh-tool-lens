@@ -32,6 +32,10 @@ npx @trench-xinxin/dsh-tool-lens "Use lens tool to audit circular dependencies i
 
 Once launched, your browser can access the Web UI at the indicated local address (e.g. `http://127.0.0.1:3080` or `http://127.0.0.1:3081`).
 
+### Lens graph
+
+In the Web UI sidebar, open **Lens**. The page draws the workspace module-dependency graph. Switch to **Calls** for symbol call relationships. Drag the background to pan, scroll or use the zoom buttons to zoom, and click a node to inspect its file and neighbors. Type a file or symbol and choose **Show** to focus that neighborhood; **Workspace** returns to the overview. The same page is available when this plugin is loaded in a `dsh --profile web` session.
+
 ---
 
 ## 🌟 Core Features (v2.0)

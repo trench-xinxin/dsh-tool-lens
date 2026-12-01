@@ -25,6 +25,7 @@ import { buildPathfindingResult } from './analytics/pathfinding.ts'
 import { buildSliceResult } from './analytics/slicing.ts'
 import { formatGraphMarkdown, presentLensCall, presentLensResult } from './render.ts'
 import type { CodeGraphResult, LensArgs } from './types.ts'
+import { registerLensGraphRoute } from './web/route.ts'
 
 export * from './core/types.ts'
 export * from './core/graph.ts'
@@ -241,6 +242,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     const workspaceRoot = resolveWorkspaceRoot(ctx)
     analyzer.createWatcher(workspaceRoot)
   }
+
+  // Web UI graph page reads this route. Headless runs have no webServer, so the
+  // registration simply waits and the tool still loads.
+  registerLensGraphRoute(ctx, analyzer, {
+    cache: useCache,
+    workspaceRoot: () => resolveWorkspaceRoot(ctx),
+  })
 
   // 2. Inject guidance into the system prompt with highest priority
   ctx.systemPrompt?.section({
