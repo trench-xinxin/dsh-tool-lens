@@ -11,10 +11,10 @@ import { dirname, join } from 'node:path'
 import { writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
+import { renderLensPatch } from './plugin-entry.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = join(__dirname, '..')
-const entryFile = join(pkgRoot, 'lib', 'index.mjs').replace(/\\/g, '/')
 
 async function findFreePort(startPort = 3080) {
   return new Promise((resolve) => {
@@ -42,14 +42,10 @@ async function main() {
     }
   }
 
-  // Temporary patch YAML to overlay Lens onto any DSH invocation
+  // Temporary patch YAML to overlay Lens onto any DSH invocation.
+  // The plugin name is a file:// URL (see plugin-entry.js).
   const tempPatch = join(tmpdir(), `dsh-lens-patch-${process.pid}-${Date.now()}.yml`)
-  const patchContent = `- insert:
-    - id: tool-lens
-      name: '${entryFile}'
-      config:
-        maxDepth: 3
-`
+  const patchContent = renderLensPatch(join(pkgRoot, 'lib', 'index.mjs'))
 
   try {
     writeFileSync(tempPatch, patchContent, 'utf8')
