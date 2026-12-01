@@ -110,4 +110,64 @@ describe('Lens graph page', () => {
     })
     expect(requests).toHaveLength(2)
   })
+
+  it('zooms from the buttons around the viewport center and still pans from the background', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify(dependencies), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }))))
+
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensGraphPage />) })
+    await act(async () => { await Promise.resolve() })
+
+    const stage = host.querySelector('.dsh-lens-stage') as HTMLElement
+    stage.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300, toJSON() { return {} },
+    })
+    const center = { x: 200, y: 150 }
+    const before = readCamera(host)
+    const anchored = worldPoint(before, center.x, center.y)
+
+    const zoomIn = host.querySelector('[aria-label="Zoom in"]') as HTMLButtonElement
+    await act(async () => {
+      pointer(zoomIn, 'pointerdown', 1, 360, 280)
+      pointer(zoomIn, 'pointermove', 1, 430, 340)
+      pointer(zoomIn, 'pointerup', 1, 430, 340)
+    })
+    expect(readCamera(host)).toEqual(before)
+
+    await act(async () => { zoomIn.click() })
+    const zoomed = readCamera(host)
+    expect(zoomed.k).toBeCloseTo(before.k * 1.2)
+    expect(worldPoint(zoomed, center.x, center.y).x).toBeCloseTo(anchored.x)
+    expect(worldPoint(zoomed, center.x, center.y).y).toBeCloseTo(anchored.y)
+
+    await act(async () => {
+      pointer(stage, 'pointerdown', 2, 40, 50)
+      pointer(stage, 'pointermove', 2, 100, 80)
+      pointer(stage, 'pointerup', 2, 100, 80)
+    })
+    const panned = readCamera(host)
+    expect(panned.k).toBeCloseTo(zoomed.k)
+    expect(panned.x).toBeCloseTo(zoomed.x + 60)
+    expect(panned.y).toBeCloseTo(zoomed.y + 30)
+  })
 })
+
+function readCamera(host: HTMLElement): { x: number; y: number; k: number } {
+  const world = host.querySelector('.dsh-lens-world') as HTMLElement
+  const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(world.style.transform)
+  if (!match) throw new Error(`unreadable camera transform: ${world.style.transform}`)
+  return { x: Number(match[1]), y: Number(match[2]), k: Number(match[3]) }
+}
+
+function worldPoint(camera: { x: number; y: number; k: number }, px: number, py: number) {
+  return { x: (px - camera.x) / camera.k, y: (py - camera.y) / camera.k }
+}
+
+function pointer(target: Element, type: 'pointerdown' | 'pointermove' | 'pointerup', pointerId: number, clientX: number, clientY: number) {
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, clientX, clientY }))
+}

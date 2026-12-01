@@ -267,6 +267,13 @@ function GraphStage({
   const [camera, setCamera] = useState<Camera>({ x: 24, y: 24, k: 1 })
   const drag = useRef<{ pointer: number; x: number; y: number; originX: number; originY: number } | undefined>(undefined)
 
+  const zoomFromCenter = (factor: number) => {
+    const rect = stageRef.current?.getBoundingClientRect()
+    const px = rect && rect.width > 0 ? rect.width / 2 : 0
+    const py = rect && rect.height > 0 ? rect.height / 2 : 0
+    setCamera((current) => zoomAround(current, factor, px, py))
+  }
+
   const layout = useMemo(
     () => layoutGraph(payload?.nodes.map((node) => node.id) ?? [], payload?.edges ?? []),
     [payload],
@@ -300,14 +307,7 @@ function GraphStage({
       const rect = stage.getBoundingClientRect()
       const px = event.clientX - rect.left
       const py = event.clientY - rect.top
-      setCamera((current) => {
-        const nextK = clamp(current.k * (event.deltaY < 0 ? 1.12 : 0.89), 0.2, 2.5)
-        return {
-          k: nextK,
-          x: px - ((px - current.x) * nextK) / current.k,
-          y: py - ((py - current.y) * nextK) / current.k,
-        }
-      })
+      setCamera((current) => zoomAround(current, event.deltaY < 0 ? 1.12 : 0.89, px, py))
     }
     stage.addEventListener('wheel', onWheel, { passive: false })
     return () => { stage.removeEventListener('wheel', onWheel) }
@@ -320,7 +320,7 @@ function GraphStage({
       role="application"
       aria-label="Code graph"
       onPointerDown={(event) => {
-        if (isNodeTarget(event.target)) return
+        if (isNodeTarget(event.target) || isZoomControl(event.target)) return
         drag.current = {
           pointer: event.pointerId,
           x: event.clientX,
@@ -392,9 +392,12 @@ function GraphStage({
       {payload && payload.nodes.length === 0 ? (
         <div className="dsh-lens-empty">{payload.summary}</div>
       ) : null}
-      <div className="dsh-lens-zoom">
-        <button type="button" aria-label="Zoom out" onClick={() => { setCamera((current) => ({ ...current, k: clamp(current.k / 1.2, 0.2, 2.5) })) }}>−</button>
-        <button type="button" aria-label="Zoom in" onClick={() => { setCamera((current) => ({ ...current, k: clamp(current.k * 1.2, 0.2, 2.5) })) }}>+</button>
+      <div
+        className="dsh-lens-zoom"
+        onPointerDown={(event) => { event.stopPropagation() }}
+      >
+        <button type="button" aria-label="Zoom out" onClick={() => { zoomFromCenter(1 / 1.2) }}>−</button>
+        <button type="button" aria-label="Zoom in" onClick={() => { zoomFromCenter(1.2) }}>+</button>
       </div>
     </div>
   )
@@ -508,6 +511,22 @@ function isNodeTarget(target: EventTarget | null): boolean {
   return typeof element?.closest === 'function' && element.closest('[data-lens-node]') != null
 }
 
+function isZoomControl(target: EventTarget | null): boolean {
+  const element = target as { closest?: (selector: string) => unknown } | null
+  return typeof element?.closest === 'function' && element.closest('.dsh-lens-zoom') != null
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
+}
+
+/** Scale around one viewport point so that point stays over the same graph location. */
+function zoomAround(current: Camera, factor: number, px: number, py: number): Camera {
+  const nextK = clamp(current.k * factor, 0.2, 2.5)
+  if (nextK === current.k) return current
+  return {
+    k: nextK,
+    x: px - ((px - current.x) * nextK) / current.k,
+    y: py - ((py - current.y) * nextK) / current.k,
+  }
 }
