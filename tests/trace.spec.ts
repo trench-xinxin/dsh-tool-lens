@@ -187,13 +187,18 @@ describe('trace corrections and the Lens graph', () => {
       expect(restored.snapshot().records[0]?.correctedText).toContain('audit')
       expect(restored.overlay()).toEqual([{ op: 'add', relation: 'calls', from: 'run', to: 'audit' }])
 
-      const analyzer = sampleAnalyzer()
-      const response = await serveLensGraph(analyzer, '/root', new Request('http://lens.local/api/lens/graph?view=calls'), {
+      const workspace = join(directory, 'workspace')
+      mkdirSync(join(workspace, 'src'), { recursive: true })
+      writeFileSync(join(workspace, 'src/util.ts'), 'export function compute() { return 1 }\n')
+      writeFileSync(join(workspace, 'src/main.ts'), 'import { compute } from \'./util.ts\'\nexport function run() { compute() }\n')
+      const response = await serveLensGraph(new CodeAnalyzer(), workspace, new Request('http://lens.local/api/lens/graph?view=calls'), {
         cache: true,
         overlay: () => restored.overlay(),
       })
-      const body = await response.json() as { nodes: { name: string }[]; edges: { from: string; to: string; relation: string }[]; summary: string }
-      expect(body.nodes.some((node) => node.name === 'audit')).toBe(true)
+      expect(response.status).toBe(200)
+      const body = await response.json() as { nodes?: { name: string }[]; edges?: { from: string; to: string; relation: string }[]; summary?: string; error?: string }
+      expect(body.error).toBeUndefined()
+      expect(body.nodes?.some((node) => node.name === 'audit')).toBe(true)
       expect(body.edges).toEqual(expect.arrayContaining([
         expect.objectContaining({ to: 'audit', relation: 'calls' }),
       ]))
