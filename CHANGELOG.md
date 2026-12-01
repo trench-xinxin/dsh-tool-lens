@@ -4,6 +4,15 @@
 
 ---
 
+## [2.0.6] - 2026-12-01
+
+### 🩹 宿主包不再打进 dependencies，避免重复实例 (Fixes)
+- 将 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools` 与 `@deepseek-ai/schemastery` 从 `dependencies` 移出，只保留为 `peerDependencies`（本地编译仍放在 `devDependencies`）；
+- 真正的运行时依赖 `typescript` 继续留在 `dependencies`；
+- `dsh plugin add` 因此不会在 profile 里再装一份 cordis / dsh-tools / schemastery，工具注册与宿主 agent 循环使用同一份实例。
+
+---
+
 ## [2.0.5] - 2026-08-18
 
 ### 🛒 DSH Market & Awesome DSH Plugin 市场规范全面适配 (Manifest)
