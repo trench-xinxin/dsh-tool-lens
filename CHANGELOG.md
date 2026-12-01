@@ -10,6 +10,10 @@
 - 在 DSH Web UI 左侧栏增加 **Lens** 面板，用可平移、缩放、点选的图展示模块依赖与符号调用；
 - 宿主在 `GET /api/lens/graph` 提供现有 AST 图数据，客户端通过 `dsh.client` 挂到 `sidebar.panellist` 与 `main` 槽位。
 
+### 👁 实时思维链与图修正 (Features)
+- 左侧栏增加 **Trace** 面板，跟随宿主 `session/event` 与 `agent/assistant-stream`，实时显示提问、推理和工具调用；
+- 在一行上保存修正后写入 `.dsh/lens-corrections.json`，并把调用边或导入边叠加到 Lens 图上。
+
 ---
 
 ## [2.0.6] - 2026-12-01

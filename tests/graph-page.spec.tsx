@@ -3,6 +3,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LENS_GRAPH_REFRESH_EVENT } from '../src/trace/payload.ts'
 import { LensGraphPage } from '../src/client/graph-page.tsx'
 import type { LensGraphPayload } from '../src/view/payload.ts'
 
@@ -85,5 +86,28 @@ describe('Lens graph page', () => {
     expect(requests.some((url) => url.includes('view=calls'))).toBe(true)
     expect(host.textContent).toContain('One call.')
     expect(host.textContent).toContain('compute')
+  })
+
+  it('reloads the graph when a trace correction is saved in this tab', async () => {
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn((input: string) => {
+      requests.push(String(input))
+      return Promise.resolve(new Response(JSON.stringify(dependencies), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+    }))
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensGraphPage />) })
+    await act(async () => { await Promise.resolve() })
+    expect(requests).toHaveLength(1)
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(LENS_GRAPH_REFRESH_EVENT))
+      await Promise.resolve()
+    })
+    expect(requests).toHaveLength(2)
   })
 })

@@ -4,6 +4,7 @@ import { GraphStore } from '../src/core/graph.ts'
 import { apply as applyClient, inject as clientInject, name as clientName } from '../src/client/index.ts'
 import { layoutGraph } from '../src/view/layout.ts'
 import { projectLensGraph } from '../src/view/model.ts'
+import { LENS_TRACE_PANEL_ID } from '../src/trace/payload.ts'
 import { LENS_GRAPH_NODE_LIMIT, LENS_GRAPH_PATH, LENS_PANEL_ID, parseLensGraphPayload, parseLensGraphQuery } from '../src/view/payload.ts'
 import { registerLensGraphRoute, serveLensGraph } from '../src/web/route.ts'
 
@@ -146,7 +147,7 @@ describe('Lens graph HTTP resource', () => {
 })
 
 describe('Lens Web UI panel', () => {
-  it('uses one id for the sidebar row and the main panel', () => {
+  it('registers the Lens and Trace sidebar rows and main panels', () => {
     const registrations: { name: string; id?: string; key?: string; label?: string }[] = []
     const slots = {
       inject(_name: string, callback: () => void) { callback() },
@@ -160,7 +161,9 @@ describe('Lens Web UI panel', () => {
     applyClient({ slots })
     expect(registrations).toEqual([
       { name: 'sidebar.panellist', id: LENS_PANEL_ID, order: 30, label: 'Lens' },
+      { name: 'sidebar.panellist', id: LENS_TRACE_PANEL_ID, order: 31, label: 'Trace' },
       { name: 'main', key: LENS_PANEL_ID },
+      { name: 'main', key: LENS_TRACE_PANEL_ID },
     ])
   })
 })

@@ -13,12 +13,25 @@ declare module '@deepseek-ai/cordis' {
     plugin(plugin: any, config?: any): void
     inject(deps: string[], callback: (ctx: Context) => void): void
     effect(callback: () => void | (() => void)): void
+    /** Host event subscription. Cordis disposes the listener with this context. */
+    on?(name: string, listener: (...args: any[]) => void): void
+    /** Live agent sessions, when this runtime publishes them. */
+    sessions?: {
+      list(): { id?: unknown; snapshotEvents?: () => unknown[] }[]
+    }
     webServer?: {
-      register(route: {
-        kind: 'exact' | 'prefix'
-        path: string
-        resource: (request: Request) => Promise<Response>
-      }): () => void
+      register(route:
+        | {
+          kind: 'exact' | 'prefix'
+          path: string
+          resource: (request: Request) => Promise<Response> | Response
+        }
+        | {
+          kind: 'exact' | 'prefix'
+          path: string
+          handler: (req: any, res: any) => void | Promise<void>
+        }
+      ): () => void
     }
   }
 }

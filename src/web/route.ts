@@ -7,6 +7,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { CodeAnalyzer } from '../analyzer.ts'
+import { applyGraphOverlay } from '../trace/overlay.ts'
+import type { LensGraphFact } from '../trace/payload.ts'
 import { projectLensGraph } from '../view/model.ts'
 import { LENS_GRAPH_PATH, parseLensGraphQuery } from '../view/payload.ts'
 
@@ -20,6 +22,8 @@ export interface LensGraphRouteOptions {
   cache: boolean
   /** Workspace directory indexed for the request. */
   workspaceRoot: () => string
+  /** Correction facts drawn on top of the indexed graph. */
+  overlay?: () => readonly LensGraphFact[]
 }
 
 /**
@@ -27,14 +31,14 @@ export interface LensGraphRouteOptions {
  * @param analyzer - shared indexer.
  * @param workspaceRoot - directory to scan.
  * @param request - Fetch request. Its URL carries `view`, `target`, and `depth`.
- * @param options - cache policy.
+ * @param options - cache policy and optional correction overlay.
  * @returns JSON graph payload, or a JSON error.
  */
 export async function serveLensGraph(
   analyzer: CodeAnalyzer,
   workspaceRoot: string,
   request: Request,
-  options: { cache: boolean },
+  options: { cache: boolean; overlay?: () => readonly LensGraphFact[] },
 ): Promise<Response> {
   const query = parseLensGraphQuery(new URL(request.url).searchParams)
   if ('error' in query) {
@@ -45,7 +49,9 @@ export async function serveLensGraph(
     const store = await analyzer.indexDirectory(workspaceRoot, request.signal, {
       forceReindex: !options.cache,
     })
-    return Response.json(projectLensGraph(store, query), { headers: JSON_HEADERS })
+    const projected = projectLensGraph(store, query)
+    const facts = options.overlay?.() ?? []
+    return Response.json(applyGraphOverlay(store, projected, facts), { headers: JSON_HEADERS })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return Response.json({ error: message }, { status: 500, headers: JSON_HEADERS })
