@@ -11,6 +11,15 @@ declare module '@deepseek-ai/cordis' {
       register(name: string, installer: any): () => void
     }
     plugin(plugin: any, config?: any): void
+    inject(deps: string[], callback: (ctx: Context) => void): void
+    effect(callback: () => void | (() => void)): void
+    webServer?: {
+      register(route: {
+        kind: 'exact' | 'prefix'
+        path: string
+        resource: (request: Request) => Promise<Response>
+      }): () => void
+    }
   }
 }
 
