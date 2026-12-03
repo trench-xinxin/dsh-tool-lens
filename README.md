@@ -36,6 +36,10 @@ Once launched, your browser can access the Web UI at the indicated local address
 
 In the Web UI sidebar, open **Lens**. The page draws the workspace module-dependency graph. Switch to **Calls** for symbol call relationships. Drag the background to pan, scroll or use the zoom buttons to zoom, and click a node to inspect its file and neighbors. Type a file or symbol and choose **Show** to focus that neighborhood; **Workspace** returns to the overview. The same page is available when this plugin is loaded in a `dsh --profile web` session.
 
+### Live trace
+
+Open **Trace** in the same sidebar. The page follows the current agent session as it runs: your prompt, the model's reasoning while it is still streaming, and each tool call with its result. Choose **Correct** on a row to rewrite that step. Choose **Add an edge** or **Remove an edge**, then fill **From** and **To**, to record a graph fact. Corrections are saved in `<workspace>/.dsh/lens-corrections.json` and drawn on top of the indexed graph. Call edges appear on the Lens **Calls** view; import edges appear on **Dependencies**. Saving a correction refreshes an open Lens panel in the same tab.
+
 ---
 
 ## 🌟 Core Features (v2.0)

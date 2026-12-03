@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { layoutGraph, NODE_HEIGHT, NODE_WIDTH, type PlacedNode } from '../view/layout.ts'
+import { LENS_GRAPH_REFRESH_EVENT } from '../trace/payload.ts'
 import {
   LENS_GRAPH_PATH,
   parseLensGraphPayload,
@@ -288,6 +289,13 @@ export function LensGraphPage() {
   const [error, setError] = useState<string | undefined>()
   const [loading, setLoading] = useState(true)
   const [selectedId, setSelectedId] = useState<string | undefined>()
+  const [overlayTick, setOverlayTick] = useState(0)
+
+  useEffect(() => {
+    const refresh = () => { setOverlayTick((value) => value + 1) }
+    window.addEventListener(LENS_GRAPH_REFRESH_EVENT, refresh)
+    return () => { window.removeEventListener(LENS_GRAPH_REFRESH_EVENT, refresh) }
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -322,7 +330,7 @@ export function LensGraphPage() {
         setLoading(false)
       })
     return () => { controller.abort() }
-  }, [view, target, depth])
+  }, [view, target, depth, overlayTick])
 
   const selected = payload?.nodes.find((node) => node.id === selectedId)
 

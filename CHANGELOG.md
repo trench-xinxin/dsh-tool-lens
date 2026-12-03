@@ -10,6 +10,10 @@
 - 在 DSH Web UI 左侧栏增加 **Lens** 面板，用可平移、缩放、点选的图展示模块依赖与符号调用；
 - 宿主在 `GET /api/lens/graph` 提供现有 AST 图数据，客户端通过 `dsh.client` 挂到 `sidebar.panellist` 与 `main` 槽位。
 
+### 👁 实时思维链与图修正 (Features)
+- 左侧栏增加 **Trace** 面板，跟随宿主 `session/event` 与 `agent/assistant-stream`，实时显示提问、推理和工具调用；
+- 在一行上保存修正后写入 `.dsh/lens-corrections.json`，并把调用边或导入边叠加到 Lens 图上。
+
 ### 🎨 Lens 图表面板视觉打磨 (UX Improvements)
 - 工具栏、画布、节点、连线与右侧检查器改用宿主的字体、圆角、中性色与主按钮，不再像一套演示控件；
 - 节点改为浅色卡片，用色条区分文件与符号，标签改为文件名或符号名；选中节点时加亮相邻连线；

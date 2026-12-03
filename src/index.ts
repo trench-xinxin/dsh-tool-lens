@@ -25,6 +25,8 @@ import { buildPathfindingResult } from './analytics/pathfinding.ts'
 import { buildSliceResult } from './analytics/slicing.ts'
 import { formatGraphMarkdown, presentLensCall, presentLensResult } from './render.ts'
 import type { CodeGraphResult, LensArgs } from './types.ts'
+import { LensTraceHub, fileCorrectionStore } from './trace/hub.ts'
+import { attachLensTrace, registerLensTraceRoute } from './trace/route.ts'
 import { registerLensGraphRoute } from './web/route.ts'
 
 export * from './core/types.ts'
@@ -245,10 +247,16 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   // Web UI graph page reads this route. Headless runs have no webServer, so the
   // registration simply waits and the tool still loads.
+  // The trace follows the host session log. Corrections persist under
+  // `<workspace>/.dsh/lens-corrections.json` and overlay this graph.
+  const trace = new LensTraceHub(fileCorrectionStore(() => resolveWorkspaceRoot(ctx)))
+  attachLensTrace(ctx, trace)
   registerLensGraphRoute(ctx, analyzer, {
     cache: useCache,
     workspaceRoot: () => resolveWorkspaceRoot(ctx),
+    overlay: () => trace.overlay(),
   })
+  registerLensTraceRoute(ctx, trace)
 
   // 2. Inject guidance into the system prompt with highest priority
   ctx.systemPrompt?.section({
