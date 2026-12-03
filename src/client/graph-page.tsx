@@ -2,10 +2,14 @@
  * Interactive dependency and call graph for the DSH Web UI main panel.
  * Pan by dragging the background, zoom with the wheel or the buttons,
  * and select a node to inspect it.
+ *
+ * Surfaces use the host theme tokens (`--dsw-*`, `--ds-*`) so the panel
+ * matches the Web UI shell. A later view can reuse the same node, edge,
+ * and inspector classes without a second visual language.
  * @module @trench-xinxin/dsh-tool-lens/client/graph-page
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { layoutGraph, NODE_HEIGHT, NODE_WIDTH, type PlacedNode } from '../view/layout.ts'
 import { LENS_GRAPH_REFRESH_EVENT } from '../trace/payload.ts'
 import {
@@ -13,87 +17,241 @@ import {
   parseLensGraphPayload,
   type LensGraphPayload,
   type LensGraphViewName,
+  type LensViewEdge,
   type LensViewNode,
 } from '../view/payload.ts'
 
-const KIND_COLOR: Record<string, string> = {
-  file: '#2563eb',
-  component: '#d97706',
-  function: '#059669',
-  class: '#7c3aed',
-  interface: '#0891b2',
-  type: '#64748b',
-  variable: '#db2777',
-  api_endpoint: '#dc2626',
+/** Kind color is a thin accent, not a filled pill. Values track the host static palette. */
+const KIND_ACCENT: Record<string, string> = {
+  file: 'var(--dsw-static-deepseek-500, #4176e6)',
+  component: 'var(--dsw-static-amber-600, #dd8629)',
+  function: 'var(--dsw-static-green-500, #1f9d55)',
+  class: '#6d5bd0',
+  interface: '#0e7490',
+  type: 'var(--dsw-static-neutral-500, #7f8287)',
+  variable: '#c43b78',
+  api_endpoint: 'var(--dsw-static-red-400, #e11d48)',
+}
+
+const KIND_LABEL: Record<string, string> = {
+  file: 'File',
+  component: 'Component',
+  function: 'Function',
+  class: 'Class',
+  interface: 'Interface',
+  type: 'Type',
+  variable: 'Variable',
+  api_endpoint: 'API endpoint',
 }
 
 const PAGE_STYLE = `
 .dsh-lens, .dsh-lens * { box-sizing: border-box; }
 .dsh-lens {
+  --lens-ink: var(--dsw-alias-label-primary, #0f1115);
+  --lens-secondary: var(--dsw-alias-label-secondary, #61666b);
+  --lens-tertiary: var(--dsw-alias-label-tertiary, #81858c);
+  --lens-caption: var(--dsw-alias-label-caption, #adb2b8);
+  --lens-fill: var(--dsw-alias-button-elevated-fill, #fff);
+  --lens-canvas: var(--dsw-alias-bg-module-platform, #f5f6f7);
+  --lens-line: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
+  --lens-line-strong: var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));
+  --lens-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+  --lens-accent: var(--dsw-alias-state-business-primary, #4176e6);
+  --lens-primary: var(--dsw-alias-button-primary-fill, #0f1115);
+  --lens-primary-ink: var(--dsw-alias-label-primary-foreground, #fff);
+  --lens-primary-hover: var(--dsw-alias-button-primary-hover, #43454a);
+  --lens-radius: var(--dsw-radius-sm, 8px);
+  --lens-control: 32px;
   height: 100%;
   min-height: 24rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem 1.25rem 1.25rem;
-  color: inherit;
-  font: 13px/1.4 ui-sans-serif, system-ui, sans-serif;
+  gap: 12px;
+  padding: 16px 20px 16px;
+  color: var(--lens-ink);
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif);
+  font-size: 14px;
+  line-height: 22px;
 }
-.dsh-lens header { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
-.dsh-lens h1 { margin: 0; font-size: 1.05rem; font-weight: 650; }
-.dsh-lens .dsh-lens-views { display: inline-flex; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 999px; overflow: hidden; }
-.dsh-lens .dsh-lens-views button, .dsh-lens form button, .dsh-lens .dsh-lens-zoom button, .dsh-lens .dsh-lens-side button {
-  font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer;
+.dsh-lens button, .dsh-lens input, .dsh-lens select { font: inherit; color: inherit; }
+.dsh-lens button { background: transparent; border: 0; cursor: pointer; }
+.dsh-lens header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
 }
-.dsh-lens .dsh-lens-views button { padding: 0.35rem 0.8rem; }
-.dsh-lens .dsh-lens-views button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 14%, transparent); }
-.dsh-lens form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.dsh-lens h1 {
+  margin: 0; font-size: 16px; font-weight: 600; line-height: var(--lens-control);
+  letter-spacing: -0.011em;
+}
+.dsh-lens .dsh-lens-views {
+  display: inline-flex; align-items: center; height: var(--lens-control);
+  padding: 2px; gap: 2px; border-radius: var(--lens-radius);
+  background: color-mix(in srgb, var(--lens-ink) 8%, transparent);
+}
+.dsh-lens .dsh-lens-views button {
+  height: 28px; padding: 0 12px; border-radius: 6px;
+  color: var(--lens-secondary); font-weight: 500;
+}
+.dsh-lens .dsh-lens-views button[aria-pressed="true"] {
+  background: var(--lens-fill); color: var(--lens-ink); font-weight: 600;
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--lens-ink) 14%, transparent),
+    0 0 0 0.5px color-mix(in srgb, var(--lens-ink) 10%, transparent);
+}
+.dsh-lens form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dsh-lens .dsh-lens-search { position: relative; display: inline-flex; align-items: center; }
+.dsh-lens .dsh-lens-search svg {
+  position: absolute; left: 10px; color: var(--lens-caption); pointer-events: none;
+}
 .dsh-lens input, .dsh-lens select {
-  font: inherit; color: inherit; background: transparent;
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-radius: 0.4rem; padding: 0.35rem 0.55rem;
+  height: var(--lens-control); border-radius: var(--lens-radius);
+  border: 0.5px solid var(--lens-line-strong); background: var(--lens-fill);
+  padding: 0 10px;
 }
-.dsh-lens input { min-width: 14rem; }
-.dsh-lens form button, .dsh-lens .dsh-lens-zoom button {
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-radius: 0.4rem; padding: 0.35rem 0.7rem;
+.dsh-lens input { width: 16rem; padding-left: 30px; }
+.dsh-lens input::placeholder { color: var(--lens-caption); }
+.dsh-lens input:focus-visible, .dsh-lens select:focus-visible, .dsh-lens button:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--lens-accent));
+  outline-offset: 1px;
 }
-.dsh-lens .dsh-lens-summary { margin: 0; opacity: 0.8; }
-.dsh-lens .dsh-lens-body { flex: 1; min-height: 0; display: flex; gap: 0.75rem; }
+.dsh-lens .dsh-lens-field { display: inline-flex; align-items: center; gap: 6px; color: var(--lens-secondary); font-size: 13px; }
+.dsh-lens select {
+  appearance: none; padding: 0 26px 0 10px; cursor: pointer;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2381858c' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat; background-position: right 8px center;
+}
+.dsh-lens .dsh-lens-show, .dsh-lens .dsh-lens-workspace {
+  height: var(--lens-control); padding: 0 12px; border-radius: var(--lens-radius); font-weight: 500;
+}
+.dsh-lens .dsh-lens-show { background: var(--lens-primary); color: var(--lens-primary-ink); }
+.dsh-lens .dsh-lens-workspace {
+  border: 0.5px solid var(--lens-line-strong); background: var(--lens-fill);
+}
+@media (hover: hover) {
+  .dsh-lens .dsh-lens-views button:hover { color: var(--lens-ink); }
+  .dsh-lens .dsh-lens-show:hover { background: var(--lens-primary-hover); }
+  .dsh-lens .dsh-lens-workspace:hover,
+  .dsh-lens .dsh-lens-focus:hover,
+  .dsh-lens .dsh-lens-neighbor:hover,
+  .dsh-lens .dsh-lens-zoom button:hover { background: var(--lens-hover); }
+}
+.dsh-lens .dsh-lens-summary {
+  margin: -4px 0 0; font-size: 12px; line-height: 18px; color: var(--lens-secondary);
+}
+.dsh-lens .dsh-lens-body { flex: 1; min-height: 0; display: flex; gap: 12px; }
 .dsh-lens .dsh-lens-stage {
-  position: relative; flex: 1; min-width: 0; overflow: hidden; border-radius: 0.75rem;
-  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-  background:
-    linear-gradient(color-mix(in srgb, currentColor 7%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, currentColor 7%, transparent) 1px, transparent 1px);
-  background-size: 24px 24px;
-  touch-action: none;
+  position: relative; flex: 1; min-width: 0; overflow: hidden;
+  border-radius: var(--dsw-radius-md, 12px);
+  border: 0.5px solid var(--lens-line);
+  background-color: var(--lens-canvas);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--lens-ink) 9%, transparent) 0.7px, transparent 0.85px);
+  background-size: 20px 20px;
+  cursor: grab; touch-action: none; user-select: none;
 }
+.dsh-lens .dsh-lens-stage.is-panning { cursor: grabbing; }
 .dsh-lens .dsh-lens-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.dsh-lens .dsh-lens-node {
-  position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 0.1rem;
-  padding: 0.35rem 0.6rem; border-radius: 0.55rem; text-align: left; cursor: pointer;
-  color: #f8fafc; border: 2px solid transparent; box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+.dsh-lens .dsh-lens-edge {
+  fill: none; stroke: color-mix(in srgb, var(--lens-secondary) 62%, transparent);
+  stroke-width: 1.35; stroke-linecap: round; vector-effect: non-scaling-stroke;
 }
-.dsh-lens .dsh-lens-node[aria-pressed="true"] { border-color: #f8fafc; }
+.dsh-lens .dsh-lens-edge[data-state="hot"] { stroke: var(--lens-accent); stroke-width: 1.9; }
+.dsh-lens .dsh-lens-edge[data-state="dim"] { stroke: color-mix(in srgb, var(--lens-tertiary) 72%, transparent); stroke-width: 1.15; }
+.dsh-lens .dsh-lens-node {
+  position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  padding: 6px 10px 6px 12px; border-radius: var(--lens-radius); text-align: left; cursor: pointer;
+  color: var(--lens-ink); border: 0.5px solid var(--lens-line-strong);
+  background:
+    linear-gradient(var(--node-accent, var(--lens-accent)), var(--node-accent, var(--lens-accent))) left / 3px 100% no-repeat,
+    var(--lens-fill);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--lens-ink) 6%, transparent);
+}
 .dsh-lens .dsh-lens-node strong, .dsh-lens .dsh-lens-node span {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.dsh-lens .dsh-lens-node span { opacity: 0.85; font-size: 0.75rem; }
-.dsh-lens .dsh-lens-zoom { position: absolute; right: 0.6rem; bottom: 0.6rem; display: flex; gap: 0.35rem; }
-.dsh-lens .dsh-lens-zoom button { background: color-mix(in srgb, Canvas 88%, transparent); }
+.dsh-lens .dsh-lens-node strong { font-size: 12.5px; font-weight: 600; line-height: 16px; letter-spacing: -0.011em; }
+.dsh-lens .dsh-lens-node span { font-size: 11px; line-height: 14px; color: var(--lens-tertiary); }
+.dsh-lens .dsh-lens-node[aria-pressed="true"] {
+  border-color: var(--lens-accent); z-index: 1;
+  background:
+    linear-gradient(var(--node-accent, var(--lens-accent)), var(--node-accent, var(--lens-accent))) left / 3px 100% no-repeat,
+    color-mix(in srgb, var(--lens-accent) 8%, var(--lens-fill));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lens-accent) 18%, transparent);
+}
+@media (hover: hover) {
+  .dsh-lens .dsh-lens-node:hover { border-color: color-mix(in srgb, var(--lens-ink) 22%, transparent); }
+  .dsh-lens .dsh-lens-node[aria-pressed="true"]:hover { border-color: var(--lens-accent); }
+}
+.dsh-lens .dsh-lens-zoom {
+  position: absolute; right: 12px; bottom: 12px;
+  display: flex; align-items: center; height: 36px; padding: 2px;
+  border-radius: 10px; border: 0.5px solid var(--lens-line-strong);
+  background: var(--lens-fill);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--lens-ink) 10%, transparent);
+}
+.dsh-lens .dsh-lens-zoom button {
+  width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--lens-ink);
+}
+.dsh-lens .dsh-lens-zoom-level {
+  min-width: 2.75rem; text-align: center; font-size: 11px; line-height: 16px;
+  font-variant-numeric: tabular-nums; color: var(--lens-tertiary);
+}
 .dsh-lens .dsh-lens-empty {
-  position: absolute; inset: 0; display: grid; place-items: center; padding: 1rem; text-align: center;
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center;
+  color: var(--lens-secondary); font-size: 13px;
 }
 .dsh-lens .dsh-lens-side {
-  width: 16rem; flex: none; overflow: auto; padding: 0.75rem;
-  border-radius: 0.75rem; border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  width: 18.5rem; flex: none; min-height: 0; overflow: auto; padding: 0;
+  border-radius: var(--dsw-radius-md, 12px);
+  border: 0.5px solid var(--lens-line); background: var(--lens-fill);
+  scrollbar-gutter: stable;
 }
-.dsh-lens .dsh-lens-side h2 { margin: 0 0 0.35rem; font-size: 0.95rem; }
-.dsh-lens .dsh-lens-side p, .dsh-lens .dsh-lens-side li { margin: 0.2rem 0; }
-.dsh-lens .dsh-lens-side ul { margin: 0.35rem 0 0.75rem; padding: 0; list-style: none; }
-.dsh-lens .dsh-lens-side button { padding: 0; text-align: left; text-decoration: underline; }
-.dsh-lens .dsh-lens-error { color: #b91c1c; }
+.dsh-lens .dsh-lens-side-head {
+  position: sticky; top: 0; z-index: 1;
+  padding: 14px 14px 12px; background: var(--lens-fill);
+  border-bottom: 0.5px solid var(--lens-line);
+}
+.dsh-lens .dsh-lens-side-body { padding: 0 14px 16px; }
+.dsh-lens .dsh-lens-side-empty { padding: 14px; }
+.dsh-lens .dsh-lens-kind {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 500; line-height: 18px; color: var(--lens-secondary);
+}
+.dsh-lens .dsh-lens-kind i {
+  width: 8px; height: 8px; border-radius: 99px; background: var(--node-accent, var(--lens-accent));
+}
+.dsh-lens .dsh-lens-side h2 {
+  margin: 2px 0 0; font-size: 15px; font-weight: 600; line-height: 20px;
+  letter-spacing: -0.011em; word-break: break-word;
+}
+.dsh-lens .dsh-lens-path {
+  margin: 4px 0 0; font-family: var(--ds-font-family-code, 'SF Mono', 'JetBrains Mono', Consolas, 'Liberation Mono', Menlo, Courier);
+  font-size: 12px; line-height: 18px; color: var(--lens-secondary); word-break: break-all;
+}
+.dsh-lens .dsh-lens-focus {
+  width: 100%; height: var(--lens-control); margin-top: 12px; border-radius: var(--lens-radius);
+  border: 0.5px solid var(--lens-line-strong); background: var(--lens-fill); font-weight: 500;
+}
+.dsh-lens .dsh-lens-section {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 16px 0 0; font-size: 12px; font-weight: 600; line-height: 18px; color: var(--lens-secondary);
+}
+.dsh-lens .dsh-lens-section span:last-child {
+  font-weight: 500; color: var(--lens-tertiary); font-variant-numeric: tabular-nums;
+}
+.dsh-lens .dsh-lens-none { margin: 4px 0 0; font-size: 12px; line-height: 18px; color: var(--lens-tertiary); }
+.dsh-lens .dsh-lens-side ul { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.dsh-lens .dsh-lens-neighbor {
+  width: 100%; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-radius: 6px; text-align: left;
+}
+.dsh-lens .dsh-lens-neighbor-name {
+  min-width: 0; font-weight: 500; line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.dsh-lens .dsh-lens-rel { flex: none; font-size: 11px; line-height: 16px; color: var(--lens-tertiary); }
+.dsh-lens .dsh-lens-side-empty p { margin: 0; color: var(--lens-secondary); font-size: 13px; line-height: 20px; }
+.dsh-lens .dsh-lens-side-empty .dsh-lens-hint { margin-top: 8px; color: var(--lens-tertiary); font-size: 12px; line-height: 18px; }
+.dsh-lens .dsh-lens-error { color: var(--dsw-static-red-400, #dc2626); }
+.dsh-lens .dsh-lens-side > .dsh-lens-error { margin: 14px 14px 0; }
 `
 
 interface Camera {
@@ -195,14 +353,19 @@ export function LensGraphPage() {
             setTarget(draft.trim())
           }}
         >
-          <input
-            aria-label="Focus file or symbol"
-            placeholder={view === 'calls' ? 'Symbol or file' : 'File or symbol'}
-            value={draft}
-            onChange={(event) => { setDraft(event.target.value) }}
-          />
-          <label>
-            Depth{' '}
+          <label className="dsh-lens-search">
+            <SearchIcon />
+            <input
+              aria-label="Focus file or symbol"
+              placeholder={view === 'calls' ? 'Symbol or file' : 'File or symbol'}
+              value={draft}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => { setDraft(event.target.value) }}
+            />
+          </label>
+          <label className="dsh-lens-field">
+            <span>Depth</span>
             <select
               aria-label="Traversal depth"
               value={depth}
@@ -211,9 +374,10 @@ export function LensGraphPage() {
               {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}</option>)}
             </select>
           </label>
-          <button type="submit">Show</button>
+          <button type="submit" className="dsh-lens-show">Show</button>
           <button
             type="button"
+            className="dsh-lens-workspace"
             onClick={() => {
               setDraft('')
               setTarget('')
@@ -223,7 +387,7 @@ export function LensGraphPage() {
           </button>
         </form>
       </header>
-      <p className="dsh-lens-summary">
+      <p className={error ? 'dsh-lens-summary dsh-lens-error' : 'dsh-lens-summary'}>
         {loading ? 'Indexing the workspace…' : error ? error : payload?.summary}
         {payload?.truncated ? ' The graph is trimmed to the most connected nodes.' : ''}
       </p>
@@ -246,7 +410,10 @@ export function LensGraphPage() {
               }}
             />
           ) : (
-            <p>Select a node to see its file, kind, and neighbors. Drag the background to pan, and scroll to zoom.</p>
+            <div className="dsh-lens-side-empty">
+              <p>Select a node to see its file, kind, and neighbors.</p>
+              <p className="dsh-lens-hint">Drag the canvas to pan. Scroll or use the zoom controls to zoom.</p>
+            </div>
           )}
         </aside>
       </div>
@@ -280,6 +447,7 @@ function GraphStage({
   )
   const placed = useMemo(() => new Map(layout.nodes.map((node) => [node.id, node])), [layout])
   const byId = useMemo(() => new Map(payload?.nodes.map((node) => [node.id, node]) ?? []), [payload])
+  const edges = useMemo(() => orderedEdges(payload?.edges ?? [], selectedId), [payload, selectedId])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -313,6 +481,11 @@ function GraphStage({
     return () => { stage.removeEventListener('wheel', onWheel) }
   }, [])
 
+  const endPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.currentTarget.classList.remove('is-panning')
+    if (drag.current?.pointer === event.pointerId) drag.current = undefined
+  }
+
   return (
     <div
       ref={stageRef}
@@ -328,6 +501,7 @@ function GraphStage({
           originX: camera.x,
           originY: camera.y,
         }
+        event.currentTarget.classList.add('is-panning')
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={(event) => {
@@ -339,9 +513,8 @@ function GraphStage({
           y: active.originY + event.clientY - active.y,
         }))
       }}
-      onPointerUp={(event) => {
-        if (drag.current?.pointer === event.pointerId) drag.current = undefined
-      }}
+      onPointerUp={endPan}
+      onPointerCancel={endPan}
     >
       <div
         className="dsh-lens-world"
@@ -351,26 +524,24 @@ function GraphStage({
           transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.k})`,
         }}
       >
-        <svg width={layout.width} height={layout.height} style={{ position: 'absolute', inset: 0, overflow: 'visible' }}>
-          {payload?.edges.map((edge) => {
+        <svg width={layout.width} height={layout.height} style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}>
+          <defs>
+            <marker id="dsh-lens-arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto">
+              <polygon points="0,1 9,5 0,9" fill="#4176e6" />
+            </marker>
+          </defs>
+          {edges.map((edge) => {
             const from = placed.get(edge.from)
             const to = placed.get(edge.to)
             if (!from || !to) return null
-            const x1 = from.x + NODE_WIDTH
-            const y1 = from.y + NODE_HEIGHT / 2
-            const x2 = to.x
-            const y2 = to.y + NODE_HEIGHT / 2
-            const bend = Math.max(36, Math.abs(x2 - x1) / 2)
+            const state = edgeState(edge, selectedId)
             return (
               <path
                 key={`${edge.from}->${edge.to}:${edge.relation}`}
-                d={edge.from === edge.to
-                  ? `M ${from.x + NODE_WIDTH - 8} ${from.y + 8} C ${from.x + NODE_WIDTH + 28} ${from.y - 20}, ${from.x + NODE_WIDTH + 28} ${from.y + 28}, ${from.x + NODE_WIDTH - 8} ${from.y + 16}`
-                  : `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`}
-                fill="none"
-                stroke="currentColor"
-                strokeOpacity={0.45}
-                strokeWidth={1.4}
+                className="dsh-lens-edge"
+                data-state={state}
+                d={edgePath(from, to)}
+                markerEnd={state === 'hot' ? 'url(#dsh-lens-arrow-hot)' : undefined}
               />
             )
           })}
@@ -396,8 +567,13 @@ function GraphStage({
         className="dsh-lens-zoom"
         onPointerDown={(event) => { event.stopPropagation() }}
       >
-        <button type="button" aria-label="Zoom out" onClick={() => { zoomFromCenter(1 / 1.2) }}>−</button>
-        <button type="button" aria-label="Zoom in" onClick={() => { zoomFromCenter(1.2) }}>+</button>
+        <button type="button" aria-label="Zoom out" onClick={() => { zoomFromCenter(1 / 1.2) }}>
+          <ZoomGlyph kind="out" />
+        </button>
+        <span className="dsh-lens-zoom-level">{Math.round(camera.k * 100)}%</span>
+        <button type="button" aria-label="Zoom in" onClick={() => { zoomFromCenter(1.2) }}>
+          <ZoomGlyph kind="in" />
+        </button>
       </div>
     </div>
   )
@@ -414,24 +590,26 @@ function NodeButton({
   pressed: boolean
   onSelect: (id: string) => void
 }) {
-  const subtitle = node.kind === 'file' || node.kind === 'component' ? node.kind : `${node.kind} · ${fileName(node.filePath)}`
+  const lines = nodeLines(node)
+  const located = node.line !== undefined ? `${node.filePath}:${node.line}` : node.filePath
   return (
     <button
       type="button"
       data-lens-node=""
       className="dsh-lens-node"
       aria-pressed={pressed}
+      title={node.name === located ? located : `${node.name} — ${located}`}
       style={{
         left: place.x,
         top: place.y,
         width: NODE_WIDTH,
         height: NODE_HEIGHT,
-        background: KIND_COLOR[node.kind] ?? '#475569',
+        ['--node-accent' as string]: kindAccent(node.kind),
       }}
       onClick={() => { onSelect(node.id) }}
     >
-      <strong>{node.name}</strong>
-      <span>{subtitle}</span>
+      <strong>{lines.title}</strong>
+      <span>{lines.meta}</span>
     </button>
   )
 }
@@ -450,16 +628,22 @@ function NodeDetail({
   const byId = new Map(payload?.nodes.map((item) => [item.id, item]) ?? [])
   const outgoing = payload?.edges.filter((edge) => edge.from === node.id) ?? []
   const incoming = payload?.edges.filter((edge) => edge.to === node.id) ?? []
+  const location = node.line !== undefined ? `${node.filePath}:${node.line}` : node.filePath
   return (
     <>
-      <h2>{node.name}</h2>
-      <p>{node.kind}</p>
-      <p>{node.line !== undefined ? `${node.filePath}:${node.line}` : node.filePath}</p>
-      <p>
-        <button type="button" onClick={() => { onFocus(node.id) }}>Focus this node</button>
-      </p>
-      <NeighborList title="Outgoing" edges={outgoing} end="to" byId={byId} onSelect={onSelect} />
-      <NeighborList title="Incoming" edges={incoming} end="from" byId={byId} onSelect={onSelect} />
+      <div className="dsh-lens-side-head">
+        <div className="dsh-lens-kind" style={{ ['--node-accent' as string]: kindAccent(node.kind) }}>
+          <i aria-hidden="true" />
+          {kindLabel(node.kind)}
+        </div>
+        <h2>{node.name}</h2>
+        {location !== node.name ? <p className="dsh-lens-path">{location}</p> : null}
+        <button type="button" className="dsh-lens-focus" onClick={() => { onFocus(node.id) }}>Focus this node</button>
+      </div>
+      <div className="dsh-lens-side-body">
+        <NeighborList title="Outgoing" edges={outgoing} end="to" byId={byId} onSelect={onSelect} />
+        <NeighborList title="Incoming" edges={incoming} end="from" byId={byId} onSelect={onSelect} />
+      </div>
     </>
   )
 }
@@ -472,26 +656,29 @@ function NeighborList({
   onSelect,
 }: {
   title: string
-  edges: { from: string; to: string; relation: string }[]
+  edges: LensViewEdge[]
   end: 'from' | 'to'
   byId: Map<string, LensViewNode>
   onSelect: (id: string) => void
 }) {
   return (
     <>
-      <p>{title}</p>
-      {edges.length === 0 ? <p>None in this view.</p> : (
+      <div className="dsh-lens-section">
+        <span>{title}</span>
+        <span>{edges.length}</span>
+      </div>
+      {edges.length === 0 ? <p className="dsh-lens-none">None in this view.</p> : (
         <ul>
           {edges.map((edge) => {
             const id = edge[end]
             const neighbor = byId.get(id)
+            const label = neighbor?.name ?? id
             return (
               <li key={`${edge.from}->${edge.to}:${edge.relation}`}>
-                <button type="button" onClick={() => { onSelect(id) }}>
-                  {neighbor?.name ?? id}
+                <button type="button" className="dsh-lens-neighbor" title={label} onClick={() => { onSelect(id) }}>
+                  <span className="dsh-lens-neighbor-name">{label}</span>
+                  <span className="dsh-lens-rel">{edge.relation}</span>
                 </button>
-                {' '}
-                <span>({edge.relation})</span>
               </li>
             )
           })}
@@ -501,9 +688,77 @@ function NeighborList({
   )
 }
 
+function SearchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <circle cx="6.25" cy="6.25" r="3.75" stroke="currentColor" strokeWidth="1.4" />
+      <line x1="9.2" y1="9.2" x2="12" y2="12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function ZoomGlyph({ kind }: { kind: 'in' | 'out' }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      {kind === 'in' ? <path d="M7 3v8M3 7h8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /> : null}
+      {kind === 'out' ? <path d="M3 7h8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /> : null}
+    </svg>
+  )
+}
+
+function nodeLines(node: LensViewNode): { title: string; meta: string } {
+  if (node.kind === 'file' || node.kind === 'component') {
+    const title = fileName(node.name)
+    const directory = directoryName(node.name)
+    return { title, meta: directory || kindLabel(node.kind) }
+  }
+  return { title: node.name, meta: `${kindLabel(node.kind)} · ${fileName(node.filePath)}` }
+}
+
+function kindAccent(kind: string): string {
+  return KIND_ACCENT[kind] ?? 'var(--dsw-static-neutral-500, #7f8287)'
+}
+
+function kindLabel(kind: string): string {
+  return KIND_LABEL[kind] ?? kind.replaceAll('_', ' ')
+}
+
 function fileName(filePath: string): string {
   const parts = filePath.split(/[/\\]/)
   return parts[parts.length - 1] || filePath
+}
+
+function directoryName(filePath: string): string {
+  const parts = filePath.split(/[/\\]/).filter(Boolean)
+  parts.pop()
+  return parts.join('/')
+}
+
+/** Draw incident edges last so the selection reads above the quiet curves. */
+function orderedEdges(edges: readonly LensViewEdge[], selectedId: string | undefined): LensViewEdge[] {
+  if (!selectedId) return [...edges]
+  return [...edges].sort((left, right) => Number(touches(left, selectedId)) - Number(touches(right, selectedId)))
+}
+
+function edgeState(edge: LensViewEdge, selectedId: string | undefined): 'idle' | 'hot' | 'dim' {
+  if (!selectedId) return 'idle'
+  return touches(edge, selectedId) ? 'hot' : 'dim'
+}
+
+function touches(edge: LensViewEdge, id: string): boolean {
+  return edge.from === id || edge.to === id
+}
+
+function edgePath(from: PlacedNode, to: PlacedNode): string {
+  if (from.id === to.id) {
+    return `M ${from.x + NODE_WIDTH - 10} ${from.y + 8} C ${from.x + NODE_WIDTH + 28} ${from.y - 22}, ${from.x + NODE_WIDTH + 28} ${from.y + 30}, ${from.x + NODE_WIDTH - 10} ${from.y + 18}`
+  }
+  const x1 = from.x + NODE_WIDTH
+  const y1 = from.y + NODE_HEIGHT / 2
+  const x2 = to.x - 2
+  const y2 = to.y + NODE_HEIGHT / 2
+  const bend = Math.max(40, Math.abs(x2 - x1) / 2)
+  return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
 }
 
 function isNodeTarget(target: EventTarget | null): boolean {
