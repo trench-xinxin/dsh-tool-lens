@@ -6,10 +6,11 @@
  * @module @trench-xinxin/dsh-tool-lens/view/layout
  */
 
-export const NODE_WIDTH = 188
+export const NODE_WIDTH = 200
 export const NODE_HEIGHT = 52
-const COLUMN_GAP = 72
-const ROW_GAP = 18
+/** Room between cards so curves do not sit on the node borders. */
+const COLUMN_GAP = 88
+const ROW_GAP = 22
 
 export interface PlacedNode {
   id: string
