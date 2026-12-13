@@ -14,6 +14,9 @@
 - 左侧栏增加 **Trace** 面板，跟随宿主 `session/event` 与 `agent/assistant-stream`，实时显示提问、推理和工具调用；
 - 在一行上保存修正后写入 `.dsh/lens-corrections.json`，并把调用边或导入边叠加到 Lens 图上。
 
+### 🎨 Trace 面板与 Lens 图对齐 (UX Improvements)
+- Trace 改用与 Lens 图相同的宿主字体、圆角、中性色、卡片和检查器，实时状态、推理行和修正表单不再使用演示样式。
+
 ### 🎨 Lens 图表面板视觉打磨 (UX Improvements)
 - 工具栏、画布、节点、连线与右侧检查器改用宿主的字体、圆角、中性色与主按钮，不再像一套演示控件；
 - 节点改为浅色卡片，用色条区分文件与符号，标签改为文件名或符号名；选中节点时加亮相邻连线；
