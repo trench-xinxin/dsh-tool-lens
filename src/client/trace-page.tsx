@@ -267,6 +267,46 @@ export function LensTracePage() {
   const acceptNextSnapshot = useRef(true)
   const editingRef = useRef<string | undefined>(undefined)
   const formKey = useRef<string | undefined>(undefined)
+  const draftLinks = useRef<Record<string, string[]>>({})
+
+  const linkDraft = (from: string, to: string) => {
+    const add = (left: string, right: string) => {
+      const list = draftLinks.current[left] ?? []
+      if (!list.includes(right)) draftLinks.current[left] = [...list, right]
+    }
+    add(from, to)
+    add(to, from)
+  }
+
+  const forgetDraft = (ids: readonly string[]): Set<string> => {
+    const drop = new Set<string>()
+    const visit = (id: string) => {
+      if (drop.has(id)) return
+      drop.add(id)
+      for (const linked of draftLinks.current[id] ?? []) visit(linked)
+    }
+    for (const id of ids) visit(id)
+    setDrafts((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const id of drop) {
+        if (id in next) {
+          delete next[id]
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+    for (const id of drop) delete draftLinks.current[id]
+    return drop
+  }
+
+  const closeIfOwned = (owned: ReadonlySet<string>) => {
+    if (!editingRef.current || !owned.has(editingRef.current)) return
+    editingRef.current = undefined
+    formKey.current = undefined
+    setEditing(undefined)
+  }
 
   const adopt = (next: LensTracePayload, source: 'stream' | 'save'): boolean => {
     const fresh = source === 'stream' && acceptNextSnapshot.current
@@ -282,6 +322,7 @@ export function LensTracePage() {
       const prior = current[currentId]
       return prior ? { ...current, [settled.id]: prior } : current
     })
+    linkDraft(currentId, settled.id)
     editingRef.current = settled.id
     setEditing(settled.id)
     return true
@@ -366,18 +407,13 @@ export function LensTracePage() {
                     setEditing(record.id)
                   }}
                   onCancel={() => {
-                    setDrafts({})
-                    editingRef.current = undefined
-                    formKey.current = undefined
-                    setEditing(undefined)
+                    closeIfOwned(forgetDraft([record.id, ...(record.supersedes ?? [])]))
                   }}
                   onDraft={(draft) => { setDrafts((current) => ({ ...current, [record.id]: draft })) }}
                   onSaved={(next) => {
+                    const owned = [record.id, ...(record.supersedes ?? [])]
                     adopt(next, 'save')
-                    setDrafts({})
-                    editingRef.current = undefined
-                    formKey.current = undefined
-                    setEditing(undefined)
+                    closeIfOwned(forgetDraft(owned))
                     setError(undefined)
                     window.dispatchEvent(new CustomEvent(LENS_GRAPH_REFRESH_EVENT))
                   }}
@@ -476,6 +512,8 @@ function CorrectionForm({
 
   const onDraftRef = useRef(onDraft)
   onDraftRef.current = onDraft
+  const onSavedRef = useRef(onSaved)
+  onSavedRef.current = onSaved
   useEffect(() => {
     onDraftRef.current({ text, graphOp, relation, from, to })
   }, [text, graphOp, relation, from, to])
@@ -506,7 +544,7 @@ function CorrectionForm({
             }
             const parsed = parseLensTracePayload(payload)
             if (!parsed) throw new Error('Correction response was not a Lens trace.')
-            onSaved(parsed)
+            onSavedRef.current(parsed)
           })
           .catch((cause: unknown) => {
             onError(cause instanceof Error ? cause.message : String(cause))

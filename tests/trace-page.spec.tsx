@@ -410,6 +410,48 @@ describe('Lens trace page', () => {
     expect(graph.value).toBe('unchanged')
     expect(host?.querySelector('[aria-label="From symbol or file"]')).toBeNull()
   })
+
+  it('keeps another row draft when this correction is cancelled or an earlier save finishes', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => { FakeEventSource.latest?.emit('snapshot', snapshot) })
+    await act(async () => { (host?.querySelector('[data-lens-kind="query"] button') as HTMLButtonElement).click() })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement, 'keep me')
+    })
+    await act(async () => { (host?.querySelector('[data-lens-kind="tool"] button') as HTMLButtonElement).click() })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement, 'other row')
+      ;(host?.querySelector('.dsh-lens-trace-cancel') as HTMLButtonElement).click()
+    })
+    await act(async () => { (host?.querySelector('[data-lens-kind="query"] button') as HTMLButtonElement).click() })
+    expect((host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement).value).toBe('keep me')
+
+    let finish: (response: Response) => void = () => {}
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { finish = resolve })))
+    await act(async () => {
+      host?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => { (host?.querySelector('[data-lens-kind="tool"] button') as HTMLButtonElement).click() })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement, 'typed during save')
+    })
+    await act(async () => {
+      finish(new Response(JSON.stringify({
+        revision: 3,
+        records: [
+          { ...snapshot.records[0]!, correctedText: 'saved on server' },
+          snapshot.records[1]!,
+        ],
+        overlay: [],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      await Promise.resolve()
+    })
+    expect((host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement).value).toBe('typed during save')
+  })
 })
 
 function setControl(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
