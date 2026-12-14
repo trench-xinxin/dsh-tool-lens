@@ -219,7 +219,14 @@ export function ingestCorrection(state: TraceState, input: unknown, now: number)
     graph: parsed.graph,
     at: now,
   }
-  const corrections = state.corrections.filter((item) => !priors.includes(item)).concat(correction)
+  const factKey = `${parsed.graph.relation}\0${parsed.graph.from}\0${parsed.graph.to}`
+  const corrections = state.corrections.flatMap((item) => {
+    if (!priors.includes(item)) return [item]
+    if (!item.graph) return []
+    const fact = item.graph
+    if (`${fact.relation}\0${fact.from}\0${fact.to}` === factKey) return []
+    return [item.recordId === recordId ? item : { ...item, recordId }]
+  }).concat(correction)
   return commit(state, { corrections, nextCorrection: state.nextCorrection + 1 })
 }
 

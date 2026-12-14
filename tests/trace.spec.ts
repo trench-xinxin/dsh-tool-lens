@@ -224,6 +224,28 @@ describe('trace folding', () => {
     if ('error' in late) throw new Error(late.error)
     expect(toPayload(late).records.find((record) => record.id === settledId)?.correctedText).toBe('after settle')
     expect(toPayload(late).overlay).toHaveLength(2)
+    const added = ingestCorrection(late, {
+      recordId: settledId,
+      text: 'after settle',
+      graph: { op: 'add', relation: 'calls', from: 'run', to: 'compute' },
+    }, 4)
+    if ('error' in added) throw new Error(added.error)
+    expect(toPayload(added).overlay).toEqual([
+      { op: 'add', relation: 'calls', from: 'run', to: 'audit' },
+      { op: 'add', relation: 'imports', from: 'src/main.ts', to: 'src/util.ts' },
+      { op: 'add', relation: 'calls', from: 'run', to: 'compute' },
+    ])
+    const removed = ingestCorrection(added, {
+      recordId: settledId,
+      text: 'after settle',
+      graph: { op: 'remove', relation: 'calls', from: 'run', to: 'audit' },
+    }, 5)
+    if ('error' in removed) throw new Error(removed.error)
+    expect(toPayload(removed).overlay).toEqual([
+      { op: 'add', relation: 'imports', from: 'src/main.ts', to: 'src/util.ts' },
+      { op: 'add', relation: 'calls', from: 'run', to: 'compute' },
+      { op: 'remove', relation: 'calls', from: 'run', to: 'audit' },
+    ])
   })
 })
 

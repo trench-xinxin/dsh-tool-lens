@@ -264,10 +264,14 @@ export function LensTracePage() {
   const [editing, setEditing] = useState<string | undefined>()
   const [drafts, setDrafts] = useState<Record<string, CorrectionDraft>>({})
   const shownRevision = useRef(-1)
+  const acceptNextSnapshot = useRef(true)
   const editingRef = useRef<string | undefined>(undefined)
+  const formKey = useRef<string | undefined>(undefined)
 
-  const adopt = (next: LensTracePayload): boolean => {
-    if (shownRevision.current >= 0 && next.revision < shownRevision.current) return false
+  const adopt = (next: LensTracePayload, source: 'stream' | 'save'): boolean => {
+    const fresh = source === 'stream' && acceptNextSnapshot.current
+    if (source === 'stream') acceptNextSnapshot.current = false
+    if (!fresh && shownRevision.current >= 0 && next.revision < shownRevision.current) return false
     shownRevision.current = next.revision
     setPayload(next)
     const currentId = editingRef.current
@@ -281,6 +285,20 @@ export function LensTracePage() {
     editingRef.current = settled.id
     setEditing(settled.id)
     return true
+  }
+
+  const forgetDraft = (ids: readonly string[]) => {
+    setDrafts((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const id of ids) {
+        if (id in next) {
+          delete next[id]
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
   }
 
   useEffect(() => {
@@ -307,11 +325,14 @@ export function LensTracePage() {
         setError('Trace response was not a Lens trace.')
         return
       }
-      adopt(parsed)
+      adopt(parsed, 'stream')
       setError(undefined)
     }
     source.addEventListener('snapshot', onSnapshot)
-    source.onopen = () => { setConnected(true) }
+    source.onopen = () => {
+      setConnected(true)
+      acceptNextSnapshot.current = true
+    }
     source.onerror = () => { setConnected(false) }
     return () => {
       source.removeEventListener('snapshot', onSnapshot)
@@ -341,34 +362,45 @@ export function LensTracePage() {
               <li className="dsh-lens-trace-empty">
                 Waiting for this session. Prompts, reasoning, and tool calls show up here as the agent runs, including tokens that are still streaming.
               </li>
-            ) : payload?.records.map((record) => (
-              <li key={record.supersedes?.[0] ?? record.id}>
+            ) : payload?.records.map((record) => {
+              const pinned = formKey.current
+              const key = pinned && (record.id === pinned || record.supersedes?.includes(pinned))
+                ? pinned
+                : record.supersedes?.[0] ?? record.id
+              const draftIds = [record.id, ...(record.supersedes ?? [])]
+              return (
+              <li key={key}>
                 <TraceRow
                   record={record}
                   draft={drafts[record.id] ?? record.supersedes?.map((id) => drafts[id]).find((item) => item !== undefined)}
                   showSession={sessions.size > 1}
                   editing={editing === record.id}
                   onEdit={() => {
+                    formKey.current = record.supersedes?.[0] ?? record.id
                     editingRef.current = record.id
                     setEditing(record.id)
                   }}
                   onCancel={() => {
+                    forgetDraft(draftIds)
                     editingRef.current = undefined
+                    formKey.current = undefined
                     setEditing(undefined)
                   }}
                   onDraft={(draft) => { setDrafts((current) => ({ ...current, [record.id]: draft })) }}
                   onSaved={(next) => {
-                    if (adopt(next)) {
-                      editingRef.current = undefined
-                      setEditing(undefined)
-                    }
+                    adopt(next, 'save')
+                    forgetDraft(draftIds)
+                    editingRef.current = undefined
+                    formKey.current = undefined
+                    setEditing(undefined)
                     setError(undefined)
                     window.dispatchEvent(new CustomEvent(LENS_GRAPH_REFRESH_EVENT))
                   }}
                   onError={setError}
                 />
               </li>
-            ))}
+              )
+            })}
           </ol>
         </div>
         <aside>

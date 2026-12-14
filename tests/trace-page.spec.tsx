@@ -156,6 +156,121 @@ describe('Lens trace page', () => {
     })
     expect(host?.textContent).toContain('newer row')
     expect(host?.textContent).not.toContain('old row')
+    expect(host?.querySelector('form')).toBeNull()
+  })
+
+  it('accepts the first snapshot after the trace reconnects', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 5,
+        records: [{ id: 's:9:query', kind: 'query', status: 'settled', title: 'Newer', text: 'newer row', sessionId: 's' }],
+        overlay: [],
+      })
+    })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 1,
+        records: [{ id: 's:1:query', kind: 'query', status: 'settled', title: 'Restarted', text: 'restarted row', sessionId: 's' }],
+        overlay: [],
+      })
+    })
+    expect(host?.textContent).toContain('newer row')
+    await act(async () => {
+      FakeEventSource.latest?.onopen?.()
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 1,
+        records: [{ id: 's:1:query', kind: 'query', status: 'settled', title: 'Restarted', text: 'restarted row', sessionId: 's' }],
+        overlay: [],
+      })
+    })
+    expect(host?.textContent).toContain('restarted row')
+    expect(host?.textContent).not.toContain('newer row')
+  })
+
+  it('drops a draft when the correction is cancelled', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => { FakeEventSource.latest?.emit('snapshot', snapshot) })
+    await act(async () => { host?.querySelector('button')?.click() })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement, 'discarded text')
+      setControl(host?.querySelector('[aria-label="Graph change"]') as HTMLSelectElement, 'add')
+    })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="From symbol or file"]') as HTMLInputElement, 'run')
+      ;(host?.querySelector('.dsh-lens-trace-cancel') as HTMLButtonElement).click()
+    })
+    await act(async () => { host?.querySelector('button')?.click() })
+    const text = host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement
+    const graph = host?.querySelector('[aria-label="Graph change"]') as HTMLSelectElement
+    expect(text.value).toBe('Who calls run?')
+    expect(graph.value).toBe('unchanged')
+    expect(host?.querySelector('[aria-label="From symbol or file"]')).toBeNull()
+  })
+
+  it('keeps save disabled when a different streamed row settles during the request', async () => {
+    let finish: (response: Response) => void = () => {}
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { finish = resolve })))
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 4,
+        records: [
+          { id: 's:attempt:a:thought', kind: 'thought', status: 'live', title: 'Thought', text: 'first', sessionId: 's' },
+          { id: 's:attempt:b:thought', kind: 'thought', status: 'live', title: 'Thought', text: 'second', sessionId: 's' },
+        ],
+        overlay: [],
+      })
+    })
+    const correct = host?.querySelectorAll('[data-lens-kind="thought"] button')
+    await act(async () => { (correct?.[1] as HTMLButtonElement | undefined)?.click() })
+    await act(async () => {
+      host?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 6,
+        records: [{
+          id: 's:9:thought',
+          kind: 'thought',
+          status: 'settled',
+          title: 'Thought',
+          text: 'settled thought',
+          sessionId: 's',
+          supersedes: ['s:attempt:a:thought', 's:attempt:b:thought'],
+        }],
+        overlay: [],
+      })
+    })
+    expect((host?.querySelector('.dsh-lens-trace-save') as HTMLButtonElement | null)?.disabled).toBe(true)
+    await act(async () => {
+      finish(new Response(JSON.stringify({
+        revision: 7,
+        records: [{
+          id: 's:9:thought',
+          kind: 'thought',
+          status: 'settled',
+          title: 'Thought',
+          text: 'settled thought',
+          sessionId: 's',
+          correctedText: 'second',
+        }],
+        overlay: [],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      await Promise.resolve()
+    })
   })
 
   it('keeps an open correction when a streamed row settles', async () => {
