@@ -31,6 +31,11 @@ export interface LensTraceRecord {
   callId?: string
   /** Set when a person rewrote this row. The original `text` stays underneath. */
   correctedText?: string
+  /**
+   * Earlier ids of this same row, newest live id first. The page uses them to
+   * keep an open correction attached when a streamed row settles.
+   */
+  supersedes?: string[]
 }
 
 /** One graph fact carried by a correction. */
@@ -89,6 +94,7 @@ function isTraceRecord(value: unknown): value is LensTraceRecord {
     && (value.toolName === undefined || typeof value.toolName === 'string')
     && (value.callId === undefined || typeof value.callId === 'string')
     && (value.correctedText === undefined || typeof value.correctedText === 'string')
+    && (value.supersedes === undefined || (Array.isArray(value.supersedes) && value.supersedes.every((id) => typeof id === 'string')))
 }
 
 /**

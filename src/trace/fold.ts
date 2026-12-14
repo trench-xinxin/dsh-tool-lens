@@ -45,6 +45,8 @@ export interface TraceState {
   records: TraceRecord[]
   attempts: Record<string, Attempt>
   corrections: LensCorrection[]
+  /** Live row id → the settled row id that replaced it. */
+  aliases: Record<string, string>
   revision: number
   nextCorrection: number
   seen: Set<string>
@@ -60,6 +62,7 @@ export function emptyTrace(): TraceState {
     records: [],
     attempts: {},
     corrections: [],
+    aliases: {},
     revision: 0,
     nextCorrection: 1,
     seen: new Set(),
@@ -94,7 +97,11 @@ export function toPayload(state: TraceState): LensTracePayload {
     records: state.records.map((record) => {
       const correction = corrections.get(record.id)
       const wire = toWire(record)
-      return correction ? { ...wire, correctedText: correction.text } : wire
+      const supersedes = Object.entries(state.aliases)
+        .filter(([, to]) => to === record.id)
+        .map(([from]) => from)
+      const withHistory = supersedes.length > 0 ? { ...wire, supersedes } : wire
+      return correction ? { ...withHistory, correctedText: correction.text } : withHistory
     }),
     overlay: graphFacts(state.corrections),
   }
@@ -179,17 +186,40 @@ export function ingestAssistantFrame(state: TraceState, sessionId: string, frame
 export function ingestCorrection(state: TraceState, input: unknown, now: number): TraceState | { error: string } {
   const parsed = parseCorrectionInput(input)
   if ('error' in parsed) return parsed
-  if (!state.records.some((record) => record.id === parsed.recordId)) {
+  const recordId = resolveAlias(state.aliases, parsed.recordId)
+  if (!state.records.some((record) => record.id === recordId)) {
     return { error: 'That trace record is no longer on the page.' }
+  }
+  const priors = state.corrections.filter((item) => resolveAlias(state.aliases, item.recordId) === recordId)
+  if (!parsed.graph) {
+    if (priors.length === 0) {
+      return commit(state, {
+        corrections: state.corrections.concat({
+          id: `c${state.nextCorrection}`,
+          recordId,
+          text: parsed.text,
+          at: now,
+        }),
+        nextCorrection: state.nextCorrection + 1,
+      })
+    }
+    const last = priors[priors.length - 1]
+    return commit(state, {
+      corrections: state.corrections.map((item) => {
+        if (!priors.includes(item)) return item
+        const moved = item.recordId === recordId ? item : { ...item, recordId }
+        return item === last ? { ...moved, text: parsed.text, at: now } : moved
+      }),
+    })
   }
   const correction: LensCorrection = {
     id: `c${state.nextCorrection}`,
-    recordId: parsed.recordId,
+    recordId,
     text: parsed.text,
-    ...(parsed.graph ? { graph: parsed.graph } : {}),
+    graph: parsed.graph,
     at: now,
   }
-  const corrections = state.corrections.filter((item) => item.recordId !== parsed.recordId).concat(correction)
+  const corrections = state.corrections.filter((item) => !priors.includes(item)).concat(correction)
   return commit(state, { corrections, nextCorrection: state.nextCorrection + 1 })
 }
 
@@ -208,27 +238,30 @@ function settleAssistant(state: TraceState, sessionId: string, seq: number | und
   if (live.length === 0 && reasoning.length === 0 && reply.length === 0) return {}
   const created: TraceRecord[] = []
   let corrections = state.corrections
+  let aliases = state.aliases
   const attempts = { ...state.attempts }
   for (const [key, attempt] of Object.entries(attempts)) {
     if (key.startsWith(`${sessionId}\0`) && attempt.turn === turn && attempt.step === step) delete attempts[key]
   }
   if (reasoning.length > 0 && seq !== undefined) {
     const id = `${sessionId}:${seq}:thought`
-    const previous = live.find((record) => record.kind === 'thought')
-    if (previous) corrections = retarget(corrections, previous.id, id)
+    const carried = carryRows(aliases, corrections, live.filter((record) => record.kind === 'thought'), id)
+    aliases = carried.aliases
+    corrections = carried.corrections
     created.push({
       id, kind: 'thought', status: 'settled', title: 'Thought', text: reasoning, sessionId, turn, step,
     })
   }
   if (reply.length > 0 && seq !== undefined) {
     const id = `${sessionId}:${seq}:reply`
-    const previous = live.find((record) => record.kind === 'reply')
-    if (previous) corrections = retarget(corrections, previous.id, id)
+    const carried = carryRows(aliases, corrections, live.filter((record) => record.kind === 'reply'), id)
+    aliases = carried.aliases
+    corrections = carried.corrections
     created.push({
       id, kind: 'reply', status: 'settled', title: 'Reply', text: reply, sessionId, turn, step,
     })
   }
-  return { records: cap(insertCreated(state.records, live, created)), corrections, attempts }
+  return { records: cap(insertCreated(state.records, live, created)), corrections, aliases, attempts }
 }
 
 function settleToolCall(state: TraceState, sessionId: string, seq: number | undefined, data: unknown): Partial<TraceState> {
@@ -237,11 +270,9 @@ function settleToolCall(state: TraceState, sessionId: string, seq: number | unde
   const name = stringField(data, 'name') || 'tool'
   const args = clip(stringField(data, 'arguments'))
   const id = `${sessionId}:${seq}:tool`
-  const live = state.records.find((record) =>
+  const live = state.records.filter((record) =>
     record.kind === 'tool' && record.attemptId !== undefined && record.sessionId === sessionId && record.callId === callId)
-  let records = live ? state.records.filter((record) => record !== live) : state.records
-  const corrections = live ? retarget(state.corrections, live.id, id) : state.corrections
-  records = upsertRecord(records, {
+  const records = upsertRecord(state.records.filter((record) => !live.includes(record)), {
     id,
     kind: 'tool',
     status: 'settled',
@@ -253,7 +284,8 @@ function settleToolCall(state: TraceState, sessionId: string, seq: number | unde
     toolName: name,
     ...(callId ? { callId } : {}),
   })
-  return { records: cap(records), corrections, attempts: stripAttemptTool(state, sessionId, callId) }
+  const carried = carryRows(state.aliases, state.corrections, live, id)
+  return { records: cap(records), corrections: carried.corrections, aliases: carried.aliases, attempts: stripAttemptTool(state, sessionId, callId) }
 }
 
 function stripAttemptTool(state: TraceState, sessionId: string, callId: string): Record<string, Attempt> {
@@ -432,9 +464,39 @@ function commit(state: TraceState, patch: Partial<TraceState>): TraceState {
   return { ...state, ...patch, revision: state.revision + 1 }
 }
 
-function retarget(corrections: LensCorrection[], fromId: string, toId: string): LensCorrection[] {
-  if (fromId === toId || !corrections.some((correction) => correction.recordId === fromId)) return corrections
-  return corrections.map((correction) => correction.recordId === fromId ? { ...correction, recordId: toId } : correction)
+function carryRows(
+  aliases: Record<string, string>,
+  corrections: LensCorrection[],
+  rows: readonly { id: string }[],
+  toId: string,
+): { aliases: Record<string, string>; corrections: LensCorrection[] } {
+  let nextAliases = aliases
+  let nextCorrections = corrections
+  for (const row of rows) {
+    nextAliases = rememberAlias(nextAliases, row.id, toId)
+    nextCorrections = nextCorrections.map((correction) =>
+      correction.recordId === row.id ? { ...correction, recordId: toId } : correction)
+  }
+  return { aliases: nextAliases, corrections: nextCorrections }
+}
+
+function rememberAlias(aliases: Record<string, string>, fromId: string, toId: string): Record<string, string> {
+  if (fromId === toId) return aliases
+  const next: Record<string, string> = { ...aliases, [fromId]: toId }
+  for (const key of Object.keys(next)) {
+    if (key !== toId && next[key] === fromId) next[key] = toId
+  }
+  return next
+}
+
+function resolveAlias(aliases: Record<string, string>, id: string): string {
+  const seen = new Set<string>()
+  let current = id
+  while (aliases[current] && !seen.has(current)) {
+    seen.add(current)
+    current = aliases[current] ?? current
+  }
+  return current
 }
 
 function upsertRecord(records: TraceRecord[], record: TraceRecord): TraceRecord[] {

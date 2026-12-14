@@ -129,6 +129,100 @@ describe('Lens trace page', () => {
     expect(host.textContent).toContain('Added calls: run → compute')
     expect(host.querySelector('[aria-label="Corrected graph edges"]')).not.toBeNull()
   })
+
+  it('keeps a newer snapshot when a correction response is older', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify({
+      revision: 3,
+      records: [{ id: 's:1:query', kind: 'query', status: 'settled', title: 'Old', text: 'old row', sessionId: 's' }],
+      overlay: [],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }))))
+
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 5,
+        records: [{ id: 's:9:query', kind: 'query', status: 'settled', title: 'Newer', text: 'newer row', sessionId: 's' }],
+        overlay: [],
+      })
+    })
+    await act(async () => { host?.querySelector('button')?.click() })
+    await act(async () => {
+      host?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    expect(host?.textContent).toContain('newer row')
+    expect(host?.textContent).not.toContain('old row')
+  })
+
+  it('keeps an open correction when a streamed row settles', async () => {
+    const requests: { body?: string }[] = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn((_input: string, init?: { body?: string }) => {
+      requests.push({ body: init?.body })
+      return Promise.resolve(new Response(JSON.stringify({
+        revision: 8,
+        records: [{
+          id: 's:9:thought',
+          kind: 'thought',
+          status: 'settled',
+          title: 'Thought',
+          text: 'settled thought',
+          sessionId: 's',
+          supersedes: ['s:attempt:a:thought'],
+          correctedText: 'draft text',
+        }],
+        overlay: [],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    }))
+
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 4,
+        records: [{
+          id: 's:attempt:a:thought',
+          kind: 'thought',
+          status: 'live',
+          title: 'Thought',
+          text: 'thinking',
+          sessionId: 's',
+        }],
+        overlay: [],
+      })
+    })
+    await act(async () => { host?.querySelector('button')?.click() })
+    const text = host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement
+    await act(async () => { setControl(text, 'draft text') })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 6,
+        records: [{
+          id: 's:9:thought',
+          kind: 'thought',
+          status: 'settled',
+          title: 'Thought',
+          text: 'settled thought',
+          sessionId: 's',
+          supersedes: ['s:attempt:a:thought'],
+        }],
+        overlay: [],
+      })
+    })
+    const kept = host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement
+    expect(kept?.value).toBe('draft text')
+    await act(async () => {
+      host?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+    expect(JSON.parse(requests[0]?.body ?? '{}')).toMatchObject({ recordId: 's:9:thought', text: 'draft text' })
+  })
 })
 
 function setControl(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {

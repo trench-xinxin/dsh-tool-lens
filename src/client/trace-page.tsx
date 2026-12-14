@@ -7,7 +7,7 @@
  * @module @trench-xinxin/dsh-tool-lens/client/trace-page
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { layoutGraph } from '../view/layout.ts'
 import {
   LENS_GRAPH_REFRESH_EVENT,
@@ -32,6 +32,14 @@ const KIND_ACCENT: Record<LensTraceKind, string> = {
   thought: '#6d5bd0',
   reply: 'var(--dsw-static-green-500, #1f9d55)',
   tool: 'var(--dsw-static-amber-600, #dd8629)',
+}
+
+interface CorrectionDraft {
+  text: string
+  graphOp: 'unchanged' | 'add' | 'remove'
+  relation: 'calls' | 'imports'
+  from: string
+  to: string
 }
 
 const PAGE_STYLE = `
@@ -254,6 +262,26 @@ export function LensTracePage() {
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const [editing, setEditing] = useState<string | undefined>()
+  const [drafts, setDrafts] = useState<Record<string, CorrectionDraft>>({})
+  const shownRevision = useRef(-1)
+  const editingRef = useRef<string | undefined>(undefined)
+
+  const adopt = (next: LensTracePayload): boolean => {
+    if (shownRevision.current >= 0 && next.revision < shownRevision.current) return false
+    shownRevision.current = next.revision
+    setPayload(next)
+    const currentId = editingRef.current
+    if (!currentId || next.records.some((record) => record.id === currentId)) return true
+    const settled = next.records.find((record) => record.supersedes?.includes(currentId))
+    if (!settled) return true
+    setDrafts((current) => {
+      const prior = current[currentId]
+      return prior ? { ...current, [settled.id]: prior } : current
+    })
+    editingRef.current = settled.id
+    setEditing(settled.id)
+    return true
+  }
 
   useEffect(() => {
     if (typeof EventSource !== 'function') {
@@ -279,7 +307,7 @@ export function LensTracePage() {
         setError('Trace response was not a Lens trace.')
         return
       }
-      setPayload(parsed)
+      adopt(parsed)
       setError(undefined)
     }
     source.addEventListener('snapshot', onSnapshot)
@@ -314,16 +342,26 @@ export function LensTracePage() {
                 Waiting for this session. Prompts, reasoning, and tool calls show up here as the agent runs, including tokens that are still streaming.
               </li>
             ) : payload?.records.map((record) => (
-              <li key={record.id}>
+              <li key={record.supersedes?.[0] ?? record.id}>
                 <TraceRow
                   record={record}
+                  draft={drafts[record.id] ?? record.supersedes?.map((id) => drafts[id]).find((item) => item !== undefined)}
                   showSession={sessions.size > 1}
                   editing={editing === record.id}
-                  onEdit={() => { setEditing(record.id) }}
-                  onCancel={() => { setEditing(undefined) }}
-                  onSaved={(next) => {
-                    setPayload(next)
+                  onEdit={() => {
+                    editingRef.current = record.id
+                    setEditing(record.id)
+                  }}
+                  onCancel={() => {
+                    editingRef.current = undefined
                     setEditing(undefined)
+                  }}
+                  onDraft={(draft) => { setDrafts((current) => ({ ...current, [record.id]: draft })) }}
+                  onSaved={(next) => {
+                    if (adopt(next)) {
+                      editingRef.current = undefined
+                      setEditing(undefined)
+                    }
                     setError(undefined)
                     window.dispatchEvent(new CustomEvent(LENS_GRAPH_REFRESH_EVENT))
                   }}
@@ -350,18 +388,22 @@ export function LensTracePage() {
 
 function TraceRow({
   record,
+  draft,
   showSession,
   editing,
   onEdit,
   onCancel,
+  onDraft,
   onSaved,
   onError,
 }: {
   record: LensTraceRecord
+  draft: CorrectionDraft | undefined
   showSession: boolean
   editing: boolean
   onEdit: () => void
   onCancel: () => void
+  onDraft: (draft: CorrectionDraft) => void
   onSaved: (payload: LensTracePayload) => void
   onError: (message: string) => void
 }) {
@@ -380,6 +422,8 @@ function TraceRow({
       {editing ? (
         <CorrectionForm
           record={record}
+          draft={draft}
+          onDraft={onDraft}
           onCancel={onCancel}
           onSaved={onSaved}
           onError={onError}
@@ -393,21 +437,31 @@ function TraceRow({
 
 function CorrectionForm({
   record,
+  draft,
+  onDraft,
   onCancel,
   onSaved,
   onError,
 }: {
   record: LensTraceRecord
+  draft: CorrectionDraft | undefined
+  onDraft: (draft: CorrectionDraft) => void
   onCancel: () => void
   onSaved: (payload: LensTracePayload) => void
   onError: (message: string) => void
 }) {
-  const [text, setText] = useState(record.correctedText ?? record.text)
-  const [graphOp, setGraphOp] = useState<'unchanged' | 'add' | 'remove'>('unchanged')
-  const [relation, setRelation] = useState<'calls' | 'imports'>('calls')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
+  const [text, setText] = useState(draft?.text ?? record.correctedText ?? record.text)
+  const [graphOp, setGraphOp] = useState<'unchanged' | 'add' | 'remove'>(draft?.graphOp ?? 'unchanged')
+  const [relation, setRelation] = useState<'calls' | 'imports'>(draft?.relation ?? 'calls')
+  const [from, setFrom] = useState(draft?.from ?? '')
+  const [to, setTo] = useState(draft?.to ?? '')
   const [saving, setSaving] = useState(false)
+
+  const onDraftRef = useRef(onDraft)
+  onDraftRef.current = onDraft
+  useEffect(() => {
+    onDraftRef.current({ text, graphOp, relation, from, to })
+  }, [text, graphOp, relation, from, to])
 
   return (
     <form

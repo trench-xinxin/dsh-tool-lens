@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { CodeAnalyzer } from '../src/analyzer.ts'
+import { GraphStore } from '../src/core/graph.ts'
 import {
   emptyTrace,
   ingestAssistantFrame,
@@ -162,6 +163,68 @@ describe('trace folding', () => {
       error: 'Correction graph endpoints must be different.',
     })
   })
+
+  it('keeps a stored graph fact when a later save leaves the graph unchanged', () => {
+    let state = emptyTrace()
+    state = ingestSessionEvent(state, 's1', userEvent(1, 'hello'))
+    const recordId = toPayload(state).records[0]?.id ?? ''
+    const added = ingestCorrection(state, {
+      recordId,
+      text: 'hello',
+      graph: { op: 'add', relation: 'calls', from: 'run', to: 'audit' },
+    }, 1)
+    if ('error' in added) throw new Error(added.error)
+    const revised = ingestCorrection(added, { recordId, text: 'hello, revised' }, 2)
+    if ('error' in revised) throw new Error(revised.error)
+    const payload = toPayload(revised)
+    expect(payload.records[0]?.correctedText).toBe('hello, revised')
+    expect(payload.overlay).toEqual([{ op: 'add', relation: 'calls', from: 'run', to: 'audit' }])
+  })
+
+  it('keeps every streamed correction when several thoughts in one step settle', () => {
+    let state = emptyTrace()
+    state = ingestAssistantFrame(state, 's1', { type: 'start', attemptId: 'a', turn: 1, step: 0 })
+    state = ingestAssistantFrame(state, 's1', {
+      type: 'chunk', attemptId: 'a', chunk: { type: 'reasoning-delta', text: 'first' },
+    })
+    state = ingestAssistantFrame(state, 's1', { type: 'start', attemptId: 'b', turn: 1, step: 0 })
+    state = ingestAssistantFrame(state, 's1', {
+      type: 'chunk', attemptId: 'b', chunk: { type: 'reasoning-delta', text: 'second' },
+    })
+    const live = toPayload(state).records.filter((record) => record.kind === 'thought')
+    expect(live).toHaveLength(2)
+    const first = ingestCorrection(state, {
+      recordId: live[0]?.id,
+      text: 'first fix',
+      graph: { op: 'add', relation: 'calls', from: 'run', to: 'audit' },
+    }, 1)
+    if ('error' in first) throw new Error(first.error)
+    const second = ingestCorrection(first, {
+      recordId: live[1]?.id,
+      text: 'second fix',
+      graph: { op: 'add', relation: 'imports', from: 'src/main.ts', to: 'src/util.ts' },
+    }, 2)
+    if ('error' in second) throw new Error(second.error)
+    state = ingestSessionEvent(second, 's1', {
+      type: 'assistant/message',
+      seq: 9,
+      data: { turn: 1, step: 0, message: { content: [{ type: 'reasoning', text: 'settled' }] } },
+    })
+    const payload = toPayload(state)
+    expect(payload.records.filter((record) => record.kind === 'thought')).toHaveLength(1)
+    expect(payload.overlay).toEqual([
+      { op: 'add', relation: 'calls', from: 'run', to: 'audit' },
+      { op: 'add', relation: 'imports', from: 'src/main.ts', to: 'src/util.ts' },
+    ])
+    const settledId = payload.records.find((record) => record.kind === 'thought')?.id ?? ''
+    expect(payload.records.find((record) => record.kind === 'thought')?.supersedes).toEqual(
+      expect.arrayContaining(live.map((record) => record.id)),
+    )
+    const late = ingestCorrection(state, { recordId: live[0]?.id, text: 'after settle' }, 3)
+    if ('error' in late) throw new Error(late.error)
+    expect(toPayload(late).records.find((record) => record.id === settledId)?.correctedText).toBe('after settle')
+    expect(toPayload(late).overlay).toHaveLength(2)
+  })
 })
 
 describe('trace corrections and the Lens graph', () => {
@@ -179,8 +242,13 @@ describe('trace corrections and the Lens graph', () => {
       }, 10)
       if ('error' in saved) throw new Error(saved.error)
       expect(saved.payload.records[0]?.correctedText).toContain('audit')
-      const disk = JSON.parse(readFileSync(join(directory, '.dsh', 'lens-corrections.json'), 'utf8')) as { corrections: unknown[] }
+      const kept = hub.correct({ recordId, text: 'run calls compute, and also calls audit' }, 11)
+      if ('error' in kept) throw new Error(kept.error)
+      const disk = JSON.parse(readFileSync(join(directory, '.dsh', 'lens-corrections.json'), 'utf8')) as {
+        corrections: { graph?: { from: string; to: string } }[]
+      }
       expect(disk.corrections).toHaveLength(1)
+      expect(disk.corrections[0]?.graph).toMatchObject({ op: 'add', relation: 'calls', from: 'run', to: 'audit' })
 
       const restored = new LensTraceHub(fileCorrectionStore(() => directory))
       restored.ingestSessionEvent('s1', userEvent(1, 'audit run'))
@@ -222,6 +290,38 @@ describe('trace corrections and the Lens graph', () => {
     expect(applyGraphOverlay(store, calls, [
       { op: 'remove', relation: 'imports', from: 'src/main.ts', to: 'src/util.ts' },
     ])).toBe(calls)
+  })
+
+  it('does not attach an ambiguous name or file path to an arbitrary symbol', () => {
+    const store = new GraphStore()
+    store.addNode({ id: 'a.ts#run', name: 'run', kind: 'function', filePath: 'a.ts' })
+    store.addNode({ id: 'b.ts#run', name: 'run', kind: 'function', filePath: 'b.ts' })
+    store.addNode({ id: 'a.ts#compute', name: 'compute', kind: 'function', filePath: 'a.ts' })
+    const calls = {
+      view: 'calls' as const,
+      target: '',
+      summary: 'Calls.',
+      truncated: false,
+      roots: [] as string[],
+      nodes: store.getAllNodes().map((node) => ({ id: node.id, name: node.name, kind: node.kind, filePath: node.filePath })),
+      edges: [] as { from: string; to: string; relation: string }[],
+    }
+    const ambiguous = applyGraphOverlay(store, calls, [
+      { op: 'add', relation: 'calls', from: 'run', to: 'compute' },
+    ])
+    expect(ambiguous.edges).toEqual([{ from: 'run', to: 'a.ts#compute', relation: 'calls' }])
+    expect(ambiguous.nodes.some((node) => node.id === 'run')).toBe(true)
+    expect(ambiguous.edges.some((edge) => edge.from === 'a.ts#run' || edge.from === 'b.ts#run')).toBe(false)
+
+    const byPath = applyGraphOverlay(store, calls, [
+      { op: 'add', relation: 'calls', from: 'a.ts', to: 'compute' },
+    ])
+    expect(byPath.edges).toEqual([{ from: 'a.ts', to: 'a.ts#compute', relation: 'calls' }])
+
+    const byId = applyGraphOverlay(store, calls, [
+      { op: 'add', relation: 'calls', from: 'b.ts#run', to: 'a.ts#compute' },
+    ])
+    expect(byId.edges).toEqual([{ from: 'b.ts#run', to: 'a.ts#compute', relation: 'calls' }])
   })
 
   it('refuses a correction for an unknown row and a corrupt file starts empty', () => {

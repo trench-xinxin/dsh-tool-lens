@@ -13,7 +13,7 @@ import type { LensGraphFact } from './payload.ts'
 
 /**
  * Overlay correction facts onto one graph payload.
- * @param store - indexed graph, used to attach a fact to a real symbol or file when the label matches exactly.
+ * @param store - indexed graph. A label attaches to a node only when the match is unique: an id wins, then a single name, then a single file path. An ambiguous label is drawn as its own overlay node.
  * @param payload - graph the page would draw without corrections.
  * @param facts - correction facts, last one winning for each endpoint pair.
  * @returns the same payload when no fact changes this view, otherwise a copy that includes the overlay.
@@ -77,10 +77,18 @@ function endpoint(
 function exactNode(store: GraphStore, label: string, relation: 'calls' | 'imports'): CodeGraphNode | undefined {
   const matches = store.findNodes(label).filter((node) =>
     node.id === label || node.name === label || node.filePath === label)
-  if (relation === 'imports') {
-    return matches.find((node) => node.kind === 'file' || node.kind === 'component') ?? matches[0]
-  }
-  return matches.find((node) => node.kind !== 'file' && node.kind !== 'component') ?? matches[0]
+  const byId = matches.filter((node) => node.id === label)
+  if (byId.length === 1) return byId[0]
+  if (byId.length > 1) return undefined
+  const preferred = relation === 'imports'
+    ? matches.filter((node) => node.kind === 'file' || node.kind === 'component')
+    : matches.filter((node) => node.kind !== 'file' && node.kind !== 'component')
+  const byName = preferred.filter((node) => node.name === label)
+  if (byName.length === 1) return byName[0]
+  if (byName.length > 1) return undefined
+  const byPath = preferred.filter((node) => node.filePath === label)
+  if (byPath.length === 1) return byPath[0]
+  return undefined
 }
 
 function matches(edge: LensViewEdge, relation: string, from: Set<string>, to: Set<string>): boolean {
