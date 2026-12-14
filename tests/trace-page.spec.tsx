@@ -338,6 +338,78 @@ describe('Lens trace page', () => {
     })
     expect(JSON.parse(requests[0]?.body ?? '{}')).toMatchObject({ recordId: 's:9:thought', text: 'draft text' })
   })
+
+  it('does not restore a saved draft that was copied when the row settled', async () => {
+    let finish: (response: Response) => void = () => {}
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { finish = resolve })))
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => { root?.render(<LensTracePage />) })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 4,
+        records: [{
+          id: 's:attempt:a:thought',
+          kind: 'thought',
+          status: 'live',
+          title: 'Thought',
+          text: 'thinking',
+          sessionId: 's',
+        }],
+        overlay: [],
+      })
+    })
+    await act(async () => { host?.querySelector('button')?.click() })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement, 'typed locally')
+      setControl(host?.querySelector('[aria-label="Graph change"]') as HTMLSelectElement, 'add')
+    })
+    await act(async () => {
+      setControl(host?.querySelector('[aria-label="From symbol or file"]') as HTMLInputElement, 'run')
+      host?.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      FakeEventSource.latest?.emit('snapshot', {
+        revision: 6,
+        records: [{
+          id: 's:9:thought',
+          kind: 'thought',
+          status: 'settled',
+          title: 'Thought',
+          text: 'settled thought',
+          sessionId: 's',
+          supersedes: ['s:attempt:a:thought'],
+        }],
+        overlay: [],
+      })
+    })
+    await act(async () => {
+      finish(new Response(JSON.stringify({
+        revision: 7,
+        records: [{
+          id: 's:9:thought',
+          kind: 'thought',
+          status: 'settled',
+          title: 'Thought',
+          text: 'settled thought',
+          sessionId: 's',
+          supersedes: ['s:attempt:a:thought'],
+          correctedText: 'saved on server',
+        }],
+        overlay: [],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      await Promise.resolve()
+    })
+    expect(host?.querySelector('form')).toBeNull()
+    await act(async () => { host?.querySelector('button')?.click() })
+    const text = host?.querySelector('[aria-label="Corrected record"]') as HTMLTextAreaElement
+    const graph = host?.querySelector('[aria-label="Graph change"]') as HTMLSelectElement
+    expect(text.value).toBe('saved on server')
+    expect(graph.value).toBe('unchanged')
+    expect(host?.querySelector('[aria-label="From symbol or file"]')).toBeNull()
+  })
 })
 
 function setControl(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {

@@ -287,20 +287,6 @@ export function LensTracePage() {
     return true
   }
 
-  const forgetDraft = (ids: readonly string[]) => {
-    setDrafts((current) => {
-      let changed = false
-      const next = { ...current }
-      for (const id of ids) {
-        if (id in next) {
-          delete next[id]
-          changed = true
-        }
-      }
-      return changed ? next : current
-    })
-  }
-
   useEffect(() => {
     if (typeof EventSource !== 'function') {
       setError('This browser cannot open the live trace.')
@@ -367,7 +353,6 @@ export function LensTracePage() {
               const key = pinned && (record.id === pinned || record.supersedes?.includes(pinned))
                 ? pinned
                 : record.supersedes?.[0] ?? record.id
-              const draftIds = [record.id, ...(record.supersedes ?? [])]
               return (
               <li key={key}>
                 <TraceRow
@@ -381,7 +366,7 @@ export function LensTracePage() {
                     setEditing(record.id)
                   }}
                   onCancel={() => {
-                    forgetDraft(draftIds)
+                    setDrafts({})
                     editingRef.current = undefined
                     formKey.current = undefined
                     setEditing(undefined)
@@ -389,7 +374,7 @@ export function LensTracePage() {
                   onDraft={(draft) => { setDrafts((current) => ({ ...current, [record.id]: draft })) }}
                   onSaved={(next) => {
                     adopt(next, 'save')
-                    forgetDraft(draftIds)
+                    setDrafts({})
                     editingRef.current = undefined
                     formKey.current = undefined
                     setEditing(undefined)
