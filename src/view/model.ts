@@ -266,7 +266,6 @@ function projectCallOverview(store: GraphStore): LensGraphPayload {
       for (const callee of rankedCallees(id)) {
         if (linked >= CALL_OVERVIEW_BRANCH) break
         const isNew = !used.has(callee)
-        if (!isNew && depth + 1 > (depthOf.get(callee) ?? 0)) continue
         if (isNew && kept.length >= LENS_CALLS_OVERVIEW_LIMIT) {
           linked++
           continue

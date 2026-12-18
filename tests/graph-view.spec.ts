@@ -181,6 +181,33 @@ describe('Lens graph query and layout', () => {
     expect(focused.nodes.map((node) => node.id).sort()).toEqual(['orch00', 'orch00-c0', 'orch00-c1', 'orch00-c2'])
   })
 
+  it('keeps a call between two overview entry points', () => {
+    const store = new GraphStore()
+    const symbol = (id: string) => {
+      store.addNode({ id, name: id, kind: 'function', filePath: `${id}.ts`, line: 1 })
+    }
+    const call = (from: string, to: string) => {
+      store.addEdge({ from, to, relation: 'calls' })
+    }
+    symbol('boot')
+    symbol('alpha')
+    symbol('beta')
+    symbol('main')
+    symbol('helper')
+    call('boot', 'alpha')
+    call('boot', 'beta')
+    call('main', 'boot')
+    call('main', 'helper')
+
+    const overview = projectLensGraph(store, { view: 'calls', target: '', depth: 3 })
+    expect(overview.nodes.map((node) => node.id)).toEqual(expect.arrayContaining(['boot', 'main', 'alpha', 'beta']))
+    expect(overview.edges).toEqual(expect.arrayContaining([
+      { from: 'main', to: 'boot', relation: 'calls' },
+      { from: 'boot', to: 'alpha', relation: 'calls' },
+      { from: 'boot', to: 'beta', relation: 'calls' },
+    ]))
+  })
+
   it('thins a dense call graph instead of drawing every link', () => {
     const store = new GraphStore()
     const ids = Array.from({ length: 10 }, (_, index) => `fn${index}`)
