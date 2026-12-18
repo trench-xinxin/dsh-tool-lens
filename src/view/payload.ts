@@ -10,10 +10,20 @@ export const LENS_PANEL_ID = 'lens'
 /** Exact Web UI route that serves one graph snapshot. */
 export const LENS_GRAPH_PATH = '/api/lens/graph'
 
-/** Hard cap so a large workspace stays drawable. */
+/** Hard cap so a large workspace stays drawable. Focused neighborhoods use this cap. */
 export const LENS_GRAPH_NODE_LIMIT = 100
 
+/**
+ * Calls workspace overview budget.
+ * The unfocused Calls view draws principal call chains inside this limit.
+ * `scope=all` and a focused symbol still use {@link LENS_GRAPH_NODE_LIMIT}.
+ */
+export const LENS_CALLS_OVERVIEW_LIMIT = 16
+
 export type LensGraphViewName = 'dependencies' | 'calls'
+
+/** How much of the workspace call graph to draw when no symbol is focused. */
+export type LensGraphScope = 'overview' | 'all'
 
 export interface LensViewNode {
   id: string
@@ -44,6 +54,12 @@ export interface LensGraphQuery {
   view: LensGraphViewName
   target: string
   depth: number
+  /**
+   * Workspace calls only. `overview` keeps principal call chains.
+   * `all` restores the wider degree-capped graph. Ignored when `target` is set,
+   * and ignored for dependencies.
+   */
+  scope?: LensGraphScope
 }
 
 /**
@@ -72,10 +88,20 @@ export function parseLensGraphQuery(search: URLSearchParams): LensGraphQuery | {
     depth = parsed
   }
 
+  const rawScope = search.get('scope')
+  let scope: LensGraphScope = 'overview'
+  if (rawScope !== null && rawScope !== '') {
+    if (rawScope !== 'overview' && rawScope !== 'all') {
+      return { error: 'Query "scope" must be "overview" or "all".' }
+    }
+    scope = rawScope
+  }
+
   return {
     view,
     target: (search.get('target') ?? '').trim(),
     depth,
+    scope,
   }
 }
 

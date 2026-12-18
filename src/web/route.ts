@@ -26,7 +26,7 @@ export interface LensGraphRouteOptions {
  * Answer `GET /api/lens/graph`.
  * @param analyzer - shared indexer.
  * @param workspaceRoot - directory to scan.
- * @param request - Fetch request. Its URL carries `view`, `target`, and `depth`.
+ * @param request - Fetch request. Its URL carries `view`, `target`, `depth`, and optional `scope`.
  * @param options - cache policy.
  * @returns JSON graph payload, or a JSON error.
  */

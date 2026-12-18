@@ -15,6 +15,7 @@ import {
   LENS_GRAPH_PATH,
   parseLensGraphPayload,
   type LensGraphPayload,
+  type LensGraphScope,
   type LensGraphViewName,
   type LensViewEdge,
   type LensViewNode,
@@ -88,7 +89,7 @@ const PAGE_STYLE = `
 }
 .dsh-lens .dsh-lens-views button {
   height: 28px; padding: 0 12px; border-radius: 6px;
-  color: var(--lens-secondary); font-weight: 500;
+  color: var(--lens-secondary); font-weight: 500; white-space: nowrap;
 }
 .dsh-lens .dsh-lens-views button[aria-pressed="true"] {
   background: var(--lens-fill); color: var(--lens-ink); font-weight: 600;
@@ -281,6 +282,7 @@ export function LensPanelIcon({ size = 16 }: { size?: number }) {
  */
 export function LensGraphPage() {
   const [view, setView] = useState<LensGraphViewName>('dependencies')
+  const [callScope, setCallScope] = useState<LensGraphScope>('overview')
   const [draft, setDraft] = useState('')
   const [target, setTarget] = useState('')
   const [depth, setDepth] = useState(3)
@@ -293,6 +295,7 @@ export function LensGraphPage() {
     const controller = new AbortController()
     const params = new URLSearchParams({ view, depth: String(depth) })
     if (target) params.set('target', target)
+    else if (view === 'calls' && callScope === 'all') params.set('scope', 'all')
     setLoading(true)
     setError(undefined)
     fetch(`${LENS_GRAPH_PATH}?${params.toString()}`, {
@@ -322,7 +325,7 @@ export function LensGraphPage() {
         setLoading(false)
       })
     return () => { controller.abort() }
-  }, [view, target, depth])
+  }, [view, target, depth, callScope])
 
   const selected = payload?.nodes.find((node) => node.id === selectedId)
 
@@ -339,6 +342,26 @@ export function LensGraphPage() {
             Calls
           </button>
         </div>
+        {view === 'calls' && target === '' ? (
+          <div className="dsh-lens-views" role="group" aria-label="Calls detail">
+            <button
+              type="button"
+              aria-pressed={callScope === 'overview'}
+              title="Highest-signal call chains"
+              onClick={() => { setCallScope('overview') }}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              aria-pressed={callScope === 'all'}
+              title="Every call link, trimmed only when the graph is too large to draw"
+              onClick={() => { setCallScope('all') }}
+            >
+              All calls
+            </button>
+          </div>
+        ) : null}
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -381,7 +404,11 @@ export function LensGraphPage() {
       </header>
       <p className={error ? 'dsh-lens-summary dsh-lens-error' : 'dsh-lens-summary'}>
         {loading ? 'Indexing the workspace…' : error ? error : payload?.summary}
-        {payload?.truncated ? ' The graph is trimmed to the most connected nodes.' : ''}
+        {payload?.truncated && !(view === 'calls' && target === '' && callScope === 'overview')
+          ? (view === 'calls' && target !== ''
+              ? ' The graph is trimmed to the nearest calls.'
+              : ' The graph is trimmed to the most connected nodes.')
+          : ''}
       </p>
       <div className="dsh-lens-body">
         <GraphStage
@@ -703,6 +730,13 @@ function nodeLines(node: LensViewNode): { title: string; meta: string } {
     const title = fileName(node.name)
     const directory = directoryName(node.name)
     return { title, meta: directory || kindLabel(node.kind) }
+  }
+  const dot = node.name.lastIndexOf('.')
+  if (dot > 0 && dot < node.name.length - 1) {
+    return {
+      title: node.name.slice(dot + 1),
+      meta: `${node.name.slice(0, dot)} · ${fileName(node.filePath)}`,
+    }
   }
   return { title: node.name, meta: `${kindLabel(node.kind)} · ${fileName(node.filePath)}` }
 }
