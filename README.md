@@ -34,7 +34,7 @@ Once launched, your browser can access the Web UI at the indicated local address
 
 ### Lens graph
 
-In the Web UI sidebar, open **Lens**. The page draws the workspace module-dependency graph. Switch to **Calls** for symbol call relationships. Drag the background to pan, scroll or use the zoom buttons to zoom, and click a node to inspect its file and neighbors. Type a file or symbol and choose **Show** to focus that neighborhood; **Workspace** returns to the overview. The same page is available when this plugin is loaded in a `dsh --profile web` session.
+In the Web UI sidebar, open **Lens**. The page draws the workspace module-dependency graph. Switch to **Calls** for symbol call relationships. The Calls workspace opens on principal call chains so the default view stays readable; **All calls** widens it, and focusing a symbol shows that symbol's call neighborhood. Drag the background to pan, scroll or use the zoom buttons to zoom, and click a node to inspect its file and neighbors. Type a file or symbol and choose **Show** to focus that neighborhood; **Workspace** returns to the overview. The same page is available when this plugin is loaded in a `dsh --profile web` session.
 
 ---
 
